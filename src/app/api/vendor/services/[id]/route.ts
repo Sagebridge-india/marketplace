@@ -124,9 +124,16 @@ export async function PUT(request: Request, context: RouteContext) {
 
     const { vendor, response } = await getApprovedVendor(user.id);
 
-    if (response || !vendor) {
-      return response;
-    }
+  if (response) {
+  return response;
+}
+
+if (!vendor) {
+  return NextResponse.json(
+    { message: "Vendor profile not found." },
+    { status: 404 }
+  );
+}
 
     const { id } = await context.params;
 
@@ -254,9 +261,16 @@ export async function PATCH(request: Request, context: RouteContext) {
 
     const { vendor, response } = await getApprovedVendor(user.id);
 
-    if (response || !vendor) {
-      return response;
-    }
+   if (response) {
+  return response;
+}
+
+if (!vendor) {
+  return NextResponse.json(
+    { message: "Vendor profile not found." },
+    { status: 404 }
+  );
+}
 
     const { id } = await context.params;
     const body = await request.json();
