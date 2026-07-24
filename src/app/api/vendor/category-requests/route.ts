@@ -25,7 +25,10 @@ function getDashboardPath(role: string) {
   return "/customer";
 }
 
-async function requireVendorProfile() {
+async function requireVendorProfile(): Promise<
+  | { vendor: { id: string; businessName: string; status: string }; response: null }
+  | { vendor: null; response: NextResponse }
+> {
   const user = await getCurrentUser();
 
   if (!user) {
@@ -88,11 +91,13 @@ async function requireVendorProfile() {
 
 export async function GET() {
   try {
-    const { vendor, response } = await requireVendorProfile();
+    const auth = await requireVendorProfile();
 
-    if (response || !vendor) {
-      return response;
+    if (auth.response) {
+      return auth.response;
     }
+
+    const { vendor } = auth;
 
     const requests = await prisma.vendorCategoryRequest.findMany({
       where: {
@@ -122,12 +127,13 @@ export async function GET() {
 
 export async function POST(request: Request) {
   try {
-    const { vendor, response } = await requireVendorProfile();
+    const auth = await requireVendorProfile();
 
-    if (response || !vendor) {
-      return response;
+    if (auth.response) {
+      return auth.response;
     }
 
+    const { vendor } = auth;
     const body = await request.json();
 
     const name = String(body.name || "").trim();
