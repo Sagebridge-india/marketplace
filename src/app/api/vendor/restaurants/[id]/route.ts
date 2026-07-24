@@ -429,11 +429,21 @@ if (!vendor) {
 export async function DELETE(_request: Request, { params }: RouteContext) {
   try {
     const { id } = await params;
-    const { error, vendor } = await getVendorProfile();
+const { error, vendor } = await getVendorProfile();
 
-    if (error || !vendor) {
-      return error;
-    }
+if (error) {
+  return error;
+}
+
+if (!vendor) {
+  return NextResponse.json(
+    {
+      success: false,
+      message: "Vendor profile was not found.",
+    },
+    { status: 404 }
+  );
+}
 
     const existingRestaurant = await prisma.restaurant.findFirst({
       where: {
