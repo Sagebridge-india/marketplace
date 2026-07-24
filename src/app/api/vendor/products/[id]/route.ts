@@ -409,7 +409,7 @@ export async function PUT(request: Request, context: RouteContext) {
     const { vendor, response } = await getApprovedVendor(user.id);
 
     if (response || !vendor) {
-      return response;
+      return response!;
     }
 
     const { id } = await context.params;
@@ -606,7 +606,7 @@ export async function PATCH(request: Request, context: RouteContext) {
     const { vendor, response } = await getApprovedVendor(user.id);
 
     if (response || !vendor) {
-      return response;
+      return response!;
     }
 
     const { id } = await context.params;
