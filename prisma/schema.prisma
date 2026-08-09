@@ -4,6 +4,11 @@
 // Restaurant module is table-reservation only.
 // Restaurant menu items are used as reservation packages/menu selections.
 // They are not used for food ordering cart.
+//
+// Description and shortDescription fields that use PostgreSQL VARCHAR(1000)
+// retain a 1,000-character database-level safety ceiling.
+// Product, Service, and Restaurant content limits are business rules controlled
+// by Admin settings and are independently enforced by frontend forms and API routes.
 
 generator client {
   provider = "prisma-client-js"
@@ -50,6 +55,11 @@ enum ServiceStatus {
   INACTIVE
 }
 
+enum ServiceProviderStatus {
+  ACTIVE
+  INACTIVE
+}
+
 enum RestaurantStatus {
   DRAFT
   PENDING_APPROVAL
@@ -64,6 +74,11 @@ enum RestaurantTableStatus {
   ACTIVE
   INACTIVE
   MAINTENANCE
+}
+
+enum RestaurantMenuType {
+  REGULAR
+  COMBO
 }
 
 enum RestaurantReservationStatus {
@@ -105,7 +120,14 @@ enum PaymentStatus {
   PENDING
   PAID
   FAILED
+  CANCELLED
   REFUNDED
+}
+
+enum PaymentPurpose {
+  PRODUCT_ORDER
+  SERVICE_BOOKING
+  RESTAURANT_RESERVATION
 }
 
 enum PaymentMethod {
@@ -114,6 +136,12 @@ enum PaymentMethod {
   GOOGLE_PAY
   CASH_ON_DELIVERY
   WALLET
+}
+
+enum DeliveryTimePeriod {
+  MORNING
+  AFTERNOON
+  EVENING
 }
 
 enum NotificationType {
@@ -166,6 +194,7 @@ model User {
   reviews                 Review[]
   notifications           Notification[]
   emailVerificationTokens EmailVerificationToken[]
+  payments                Payment[]
 
   @@index([role])
   @@index([emailVerifiedAt])
@@ -201,12 +230,17 @@ model VendorProfile {
   userId       String       @unique
   businessName String
   slug         String       @unique
-  description  String?
+  description  String?      @db.VarChar(1000)
   phone        String?
   address      String?
   city         String?
   country      String?
   status       VendorStatus @default(PENDING)
+
+  // Product delivery preparation setting.
+  // Checkout will use this vendor value for vendor-owned products.
+  // Admin-owned products should use the global Setting key: defaultProductDeliveryPreparationHours.
+  deliveryPreparationHours Int @default(24)
 
   categoryRequests VendorCategoryRequest[]
   commissionRate   Decimal                 @default(0) @db.Decimal(5, 2)
@@ -238,6 +272,7 @@ model VendorProfile {
   reviews     Review[]
 
   @@index([status])
+  @@index([deliveryPreparationHours])
   @@map("vendors")
 }
 
@@ -249,7 +284,7 @@ model Category {
   id          String   @id @default(cuid())
   name        String
   slug        String   @unique
-  description String?
+  description String?  @db.VarChar(1000)
   image       String?
   createdAt   DateTime @default(now())
   updatedAt   DateTime @updatedAt
@@ -266,7 +301,7 @@ model VendorCategoryRequest {
   vendorId    String
   name        String
   slug        String
-  description String?
+  description String?               @db.VarChar(1000)
   image       String?
   status      CategoryRequestStatus @default(PENDING)
   adminNote   String?
@@ -288,11 +323,11 @@ model VendorCategoryRequest {
 
 model Product {
   id                 String           @id @default(cuid())
-  vendorId           String
+  vendorId           String?
   categoryId         String
   title              String
   slug               String           @unique
-  description        String?
+  description        String?          @db.VarChar(1000)
   options            ProductOption[]
   variants           ProductVariant[]
   specifications     Json?
@@ -309,8 +344,8 @@ model Product {
   createdAt          DateTime         @default(now())
   updatedAt          DateTime         @updatedAt
 
-  vendor     VendorProfile @relation(fields: [vendorId], references: [id], onDelete: Cascade)
-  category   Category      @relation(fields: [categoryId], references: [id])
+  vendor     VendorProfile? @relation(fields: [vendorId], references: [id], onDelete: SetNull)
+  category   Category       @relation(fields: [categoryId], references: [id])
   cartItems  CartItem[]
   orderItems OrderItem[]
   reviews    Review[]
@@ -323,16 +358,41 @@ model Product {
 }
 
 // --------------------
+// SERVICE PROVIDER
+// --------------------
+// Admin manages this master list.
+// Vendors and administrators select one provider when creating or editing a service.
+
+model ServiceProvider {
+  id          String                @id @default(cuid())
+  name        String
+  slug        String                @unique
+  description String?               @db.VarChar(1000)
+  logo        String?
+  website     String?
+  status      ServiceProviderStatus @default(ACTIVE)
+  createdAt   DateTime              @default(now())
+  updatedAt   DateTime              @updatedAt
+
+  services Service[]
+
+  @@index([name])
+  @@index([status])
+  @@map("service_providers")
+}
+
+// --------------------
 // SERVICE / EXPERIENCE
 // --------------------
 
 model Service {
   id                 String        @id @default(cuid())
-  vendorId           String
+  vendorId           String?
+  serviceProviderId  String?
   categoryId         String
   title              String
   slug               String        @unique
-  description        String?
+  description        String?       @db.VarChar(1000)
   specifications     Json?
   specificationImage String?
   exchangePolicy     String?
@@ -347,15 +407,17 @@ model Service {
   createdAt          DateTime      @default(now())
   updatedAt          DateTime      @updatedAt
 
-  vendor     VendorProfile     @relation(fields: [vendorId], references: [id], onDelete: Cascade)
-  category   Category          @relation(fields: [categoryId], references: [id])
-  slots      AppointmentSlot[]
-  bookings   Booking[]
-  cartItems  CartItem[]
-  orderItems OrderItem[]
-  reviews    Review[]
+  vendor          VendorProfile?    @relation(fields: [vendorId], references: [id], onDelete: SetNull)
+  serviceProvider ServiceProvider?  @relation(fields: [serviceProviderId], references: [id], onDelete: SetNull)
+  category        Category          @relation(fields: [categoryId], references: [id])
+  slots           AppointmentSlot[]
+  bookings        Booking[]
+  cartItems       CartItem[]
+  orderItems      OrderItem[]
+  reviews         Review[]
 
   @@index([vendorId])
+  @@index([serviceProviderId])
   @@index([categoryId])
   @@index([status])
   @@index([slug])
@@ -372,8 +434,11 @@ model Restaurant {
   categoryId       String?
   name             String
   slug             String  @unique
-  description      String?
-  shortDescription String?
+  description      String? @db.VarChar(1000)
+  shortDescription String? @db.VarChar(1000)
+  specifications     Json?
+  exchangePolicy     String?
+  refundPolicy       String?
 
   phone   String?
   email   String?
@@ -455,18 +520,22 @@ model Restaurant {
 // --------------------
 
 model RestaurantMenuItem {
-  id           String   @id @default(cuid())
+  id           String             @id @default(cuid())
   restaurantId String
   name         String
   slug         String
-  description  String?
-  price        Decimal  @db.Decimal(10, 2)
-  currency     String   @default("AED")
+  description  String?            @db.VarChar(1000)
+  menuType     RestaurantMenuType @default(REGULAR)
+  validFrom    DateTime?          @db.Date
+  validUntil   DateTime?          @db.Date
+  price        Decimal            @db.Decimal(10, 2)
+  currency     String             @default("AED")
   image        String?
-  isActive     Boolean  @default(true)
-  sortOrder    Int      @default(0)
-  createdAt    DateTime @default(now())
-  updatedAt    DateTime @updatedAt
+  images       String[]           @default([])
+  isActive     Boolean            @default(true)
+  sortOrder    Int                @default(0)
+  createdAt    DateTime           @default(now())
+  updatedAt    DateTime           @updatedAt
 
   restaurant   Restaurant              @relation(fields: [restaurantId], references: [id], onDelete: Cascade)
   reservations RestaurantReservation[]
@@ -474,6 +543,8 @@ model RestaurantMenuItem {
   @@unique([restaurantId, slug])
   @@index([restaurantId])
   @@index([isActive])
+  @@index([menuType])
+  @@index([validUntil])
   @@index([sortOrder])
   @@map("restaurant_menu_items")
 }
@@ -663,7 +734,7 @@ model RestaurantReservation {
 
 model AppointmentSlot {
   id              String   @id @default(cuid())
-  vendorId        String
+  vendorId        String?
   serviceId       String
   date            DateTime
   startTime       String
@@ -676,11 +747,11 @@ model AppointmentSlot {
   createdAt       DateTime @default(now())
   updatedAt       DateTime @updatedAt
 
-  vendor   VendorProfile @relation(fields: [vendorId], references: [id], onDelete: Cascade)
-  service  Service       @relation(fields: [serviceId], references: [id], onDelete: Cascade)
+  vendor   VendorProfile? @relation(fields: [vendorId], references: [id], onDelete: SetNull)
+  service  Service        @relation(fields: [serviceId], references: [id], onDelete: Cascade)
   bookings Booking[]
 
-  @@unique([vendorId, serviceId, date, startTime, endTime])
+  @@unique([serviceId, date, startTime, endTime])
   @@index([vendorId])
   @@index([serviceId])
   @@index([date])
@@ -695,7 +766,7 @@ model AppointmentSlot {
 model Booking {
   id              String        @id @default(cuid())
   customerId      String
-  vendorId        String
+  vendorId        String?
   serviceId       String
   slotId          String
   bookingDate     DateTime
@@ -713,7 +784,7 @@ model Booking {
   updatedAt       DateTime      @updatedAt
 
   customer User            @relation(fields: [customerId], references: [id], onDelete: Cascade)
-  vendor   VendorProfile   @relation(fields: [vendorId], references: [id], onDelete: Cascade)
+  vendor   VendorProfile?  @relation(fields: [vendorId], references: [id], onDelete: SetNull)
   service  Service         @relation(fields: [serviceId], references: [id])
   slot     AppointmentSlot @relation(fields: [slotId], references: [id])
   payment  Payment?
@@ -801,6 +872,15 @@ model Order {
   deliveryLongitude    Decimal? @db.Decimal(10, 7)
   deliveryNote         String?
 
+  // Optional delivery schedule selected by the customer.
+  // These fields are used only when the customer enables preferred delivery scheduling during checkout.
+  requestedDeliveryDate       DateTime?
+  requestedDeliveryTimePeriod DeliveryTimePeriod?
+
+  // Snapshot of the preparation time used when this order was placed.
+  // This keeps old orders stable even if admin/vendor settings are changed later.
+  deliveryLeadTimeHours Int @default(24)
+
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
@@ -813,6 +893,8 @@ model Order {
   @@index([paymentStatus])
   @@index([deliveryCity])
   @@index([deliveryArea])
+  @@index([requestedDeliveryDate])
+  @@index([requestedDeliveryTimePeriod])
   @@map("orders")
 }
 
@@ -853,29 +935,66 @@ model OrderItem {
 // --------------------
 
 model Payment {
-  id                      String        @id @default(cuid())
-  orderId                 String?       @unique
-  bookingId               String?       @unique
-  restaurantReservationId String?       @unique
-  amount                  Decimal       @db.Decimal(10, 2)
-  currency                String        @default("AED")
+  id                      String          @id @default(cuid())
+  customerId              String?
+  orderId                 String?         @unique
+  bookingId               String?         @unique
+  restaurantReservationId String?         @unique
+  purpose                 PaymentPurpose?
+  amount                  Decimal         @db.Decimal(10, 2)
+  currency                String          @default("AED")
   method                  PaymentMethod
-  status                  PaymentStatus @default(PENDING)
-  transactionId           String?
+  status                  PaymentStatus   @default(PENDING)
+  idempotencyKey          String?         @unique
+  checkoutKey             String?         @unique
   provider                String?
-  createdAt               DateTime      @default(now())
-  updatedAt               DateTime      @updatedAt
+  providerSessionId       String?         @unique
+  providerSessionData     Json?
+  providerPaymentId       String?         @unique
+  providerStatus          String?
+  transactionId           String?
+  checkoutData            Json?
+  processedAt             DateTime?
+  failureReason           String?
+  createdAt               DateTime        @default(now())
+  updatedAt               DateTime        @updatedAt
 
+  customer              User?                  @relation(fields: [customerId], references: [id], onDelete: SetNull)
   order                 Order?                 @relation(fields: [orderId], references: [id], onDelete: SetNull)
   booking               Booking?               @relation(fields: [bookingId], references: [id], onDelete: SetNull)
   restaurantReservation RestaurantReservation? @relation(fields: [restaurantReservationId], references: [id], onDelete: SetNull)
+  webhookEvents          PaymentWebhookEvent[]
 
+  @@index([customerId])
+  @@index([purpose])
   @@index([status])
   @@index([method])
+  @@index([provider])
+  @@index([providerStatus])
   @@index([orderId])
   @@index([bookingId])
   @@index([restaurantReservationId])
   @@map("payments")
+}
+
+model PaymentWebhookEvent {
+  id              String   @id @default(cuid())
+  paymentId       String?
+  provider        String
+  eventId         String
+  eventType       String
+  processedAt     DateTime?
+  processingError String?
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  payment Payment? @relation(fields: [paymentId], references: [id], onDelete: SetNull)
+
+  @@unique([provider, eventId])
+  @@index([paymentId])
+  @@index([eventType])
+  @@index([processedAt])
+  @@map("payment_webhook_events")
 }
 
 // --------------------
@@ -930,9 +1049,21 @@ model CurrencyRate {
 // --------------------
 
 model Setting {
-  id        String   @id @default(cuid())
-  key       String   @unique
-  value     String
+  id    String @id @default(cuid())
+  key   String @unique
+  value String
+
+  // Recommended global keys:
+  // defaultProductDeliveryPreparationHours = "24"
+  // maxImageUploadSizeMb = "5"
+  //
+  // maxImageUploadSizeMb is controlled by the administrator.
+  // The upload API must validate this value and use 5 MB as a safe fallback.
+  // Recommended accepted range: 1 MB to 25 MB.
+  //
+  // Vendor-specific product preparation time is stored in:
+  // VendorProfile.deliveryPreparationHours
+
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 

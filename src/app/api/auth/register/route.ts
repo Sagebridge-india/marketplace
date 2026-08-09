@@ -83,7 +83,19 @@ function isAllowedRole(role: string) {
   return role === "CUSTOMER" || role === "VENDOR";
 }
 
+function getVendorBusinessName(body: Record<string, unknown>, name: string) {
+  return (
+    getStringValue(body, "businessName") ||
+    getStringValue(body, "companyName") ||
+    getStringValue(body, "brandName") ||
+    name ||
+    "Vendor"
+  );
+}
+
 export async function POST(request: Request) {
+  let createdVendorUserId = "";
+
   try {
     const body = (await request.json()) as Record<string, unknown>;
 
@@ -93,16 +105,16 @@ export async function POST(request: Request) {
     const phone = getStringValue(body, "phone");
     const password = getStringValue(body, "password");
 
-    const brandName = getStringValue(body, "brandName");
-    const businessName =
-      getStringValue(body, "businessName") ||
-      getStringValue(body, "companyName") ||
-      brandName;
+    const firstName = getStringValue(body, "firstName");
+    const lastName = getStringValue(body, "lastName");
 
+    const mobileCountryCode =
+      getStringValue(body, "mobileCountryCode") || "+971";
+
+    const brandName = getStringValue(body, "brandName");
     const companyName = getStringValue(body, "companyName");
     const branchName = getStringValue(body, "branchName");
     const website = getStringValue(body, "website");
-    const mobileCountryCode = getStringValue(body, "mobileCountryCode");
     const residentialPhone = getStringValue(body, "residentialPhone");
     const residentialCountryCode = getStringValue(
       body,
@@ -114,6 +126,7 @@ export async function POST(request: Request) {
     const addressLine1 = getStringValue(body, "addressLine1");
     const addressLine2 = getStringValue(body, "addressLine2");
     const zipCode = getStringValue(body, "zipCode");
+
     const licenseFile = getStringValue(body, "licenseFile");
     const licenseExpiry = getStringValue(body, "licenseExpiry");
     const termsAccepted = Boolean(body.termsAccepted);
@@ -149,23 +162,61 @@ export async function POST(request: Request) {
     }
 
     if (role === "VENDOR") {
-      if (!businessName || !brandName || !companyName || !branchName) {
+      if (!firstName && !name) {
         return NextResponse.json(
           {
             success: false,
-            message:
-              "Brand name, company name, and branch name are required for vendor registration.",
+            message: "First name is required.",
           },
           { status: 400 }
         );
       }
 
-      if (!phone || !country || !state || !city || !addressLine1) {
+      if (!lastName && !name) {
         return NextResponse.json(
           {
             success: false,
-            message:
-              "Phone, country, state, city, and address are required for vendor registration.",
+            message: "Last name is required.",
+          },
+          { status: 400 }
+        );
+      }
+
+      if (!phone) {
+        return NextResponse.json(
+          {
+            success: false,
+            message: "Mobile number is required.",
+          },
+          { status: 400 }
+        );
+      }
+
+      if (!licenseFile) {
+        return NextResponse.json(
+          {
+            success: false,
+            message: "Business license PDF is required.",
+          },
+          { status: 400 }
+        );
+      }
+
+      if (!licenseFile.toLowerCase().includes(".pdf")) {
+        return NextResponse.json(
+          {
+            success: false,
+            message: "Business license document must be a PDF file.",
+          },
+          { status: 400 }
+        );
+      }
+
+      if (!parseDateValue(licenseExpiry)) {
+        return NextResponse.json(
+          {
+            success: false,
+            message: "A valid license expiry date is required.",
           },
           { status: 400 }
         );
@@ -203,32 +254,36 @@ export async function POST(request: Request) {
       const hashedLockedPassword = await hashPassword(lockedPassword);
       const userId = randomUUID();
 
+      const vendorBusinessName = getVendorBusinessName(body, name);
+      const vendorSlug = await getUniqueVendorSlug(vendorBusinessName);
+      const parsedLicenseExpiry = parseDateValue(licenseExpiry);
+
       const user = (
         await prisma.$queryRawUnsafe<VendorUserForRegister[]>(
           `
-          INSERT INTO users (
-            id,
-            name,
-            email,
-            username,
-            password,
-            phone,
-            role,
-            "createdAt",
-            "updatedAt"
-          )
-          VALUES (
-            $1,
-            $2,
-            $3,
-            NULL,
-            $4,
-            $5,
-            'VENDOR',
-            NOW(),
-            NOW()
-          )
-          RETURNING id, name, email, role
+            INSERT INTO users (
+              id,
+              name,
+              email,
+              username,
+              password,
+              phone,
+              role,
+              "createdAt",
+              "updatedAt"
+            )
+            VALUES (
+              $1,
+              $2,
+              $3,
+              NULL,
+              $4,
+              $5,
+              'VENDOR',
+              NOW(),
+              NOW()
+            )
+            RETURNING id, name, email, role
           `,
           userId,
           name,
@@ -248,45 +303,80 @@ export async function POST(request: Request) {
         );
       }
 
-      await prisma.vendorProfile.create({
-        data: {
-          userId: user.id,
-          businessName,
-          slug: await getUniqueVendorSlug(businessName),
-          phone,
-          brandName,
-          companyName,
-          branchName,
-          website,
-          mobileCountryCode,
-          residentialPhone,
-          residentialCountryCode,
-          country,
-          state,
-          city,
-          address: addressLine1,
-          addressLine1,
-          addressLine2,
-          zipCode,
-          licenseFile,
-          licenseExpiry: parseDateValue(licenseExpiry),
-          termsAccepted,
-          status: "PENDING",
-        },
-      });
+      createdVendorUserId = user.id;
 
-      return NextResponse.json({
-        success: true,
-        message:
-          "Vendor registration submitted successfully. Login details will be shared by email after admin approval.",
-        user: {
-          id: user.id,
-          name: user.name,
-          email: user.email,
-          role: "VENDOR",
+      try {
+        await prisma.vendorProfile.create({
+          data: {
+            userId: user.id,
+
+            businessName: vendorBusinessName,
+            slug: vendorSlug,
+            phone,
+
+            /*
+             * The vendor registration form now collects only basic approval
+             * details. The remaining business details will be completed later
+             * from /vendor/profile.
+             */
+            brandName,
+            companyName,
+            branchName,
+            website,
+            mobileCountryCode,
+            residentialPhone,
+            residentialCountryCode,
+            country,
+            state,
+            city,
+            address: addressLine1,
+            addressLine1,
+            addressLine2,
+            zipCode,
+
+            licenseFile,
+            licenseExpiry: parsedLicenseExpiry,
+            termsAccepted,
+            status: "PENDING",
+          },
+        });
+      } catch (profileError) {
+        console.error("VENDOR_PROFILE_CREATE_ERROR", profileError);
+
+        await prisma.user
+          .delete({
+            where: {
+              id: user.id,
+            },
+          })
+          .catch(() => null);
+
+        createdVendorUserId = "";
+
+        return NextResponse.json(
+          {
+            success: false,
+            message: "Unable to create vendor profile. Please try again.",
+          },
+          { status: 500 }
+        );
+      }
+
+      return NextResponse.json(
+        {
+          success: true,
+          message:
+            "Vendor registration submitted successfully. Login details will be shared by email after admin approval.",
+          user: {
+            id: user.id,
+            name: user.name,
+            email: user.email,
+            role: "VENDOR",
+          },
+          redirectTo: getRedirectPath("VENDOR"),
         },
-        redirectTo: getRedirectPath("VENDOR"),
-      });
+        { status: 201 }
+      );
     }
 
     const hashedPassword = await hashPassword(password);
@@ -380,6 +470,16 @@ export async function POST(request: Request) {
     );
   } catch (error) {
     console.error("REGISTER_ERROR", error);
+
+    if (createdVendorUserId) {
+      await prisma.user
+        .delete({
+          where: {
+            id: createdVendorUserId,
+          },
+        })
+        .catch(() => null);
+    }
 
     return NextResponse.json(
       {

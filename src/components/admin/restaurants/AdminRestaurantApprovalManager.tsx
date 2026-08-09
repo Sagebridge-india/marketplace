@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
   Ban,
   CalendarDays,
@@ -72,7 +72,14 @@ type AdminRestaurantApprovalManagerProps = {
   initialRestaurants?: AdminRestaurant[];
 };
 
-type ActionType = "APPROVE" | "REJECT" | "SUSPEND" | "INACTIVE" | "ACTIVE";
+type ActionType =
+  | "APPROVE"
+  | "REJECT"
+  | "SUSPEND"
+  | "INACTIVE"
+  | "ACTIVE";
+
+const MAX_ACTION_REASON_LENGTH = 1000;
 
 function statusBadgeClass(status: string) {
   if (status === "ACTIVE" || status === "APPROVED") {
@@ -100,10 +107,22 @@ function formatStatus(status: string) {
 
 function getRestaurantImage(restaurant: AdminRestaurant) {
   return (
-    restaurant.logo ||
     restaurant.coverImage ||
-    restaurant.images?.[0] ||
+    restaurant.logo ||
+    restaurant.images[0] ||
     ""
+  );
+}
+
+function getRestaurantImages(restaurant: AdminRestaurant) {
+  return Array.from(
+    new Set(
+      [
+        restaurant.coverImage,
+        restaurant.logo,
+        ...restaurant.images,
+      ].filter((image): image is string => Boolean(image))
+    )
   );
 }
 
@@ -150,6 +169,19 @@ export default function AdminRestaurantApprovalManager({
 
   const [reason, setReason] = useState("");
 
+  useEffect(() => {
+    if (!selectedRestaurant && !actionModal) {
+      return;
+    }
+
+    const previousOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+
+    return () => {
+      document.body.style.overflow = previousOverflow;
+    };
+  }, [selectedRestaurant, actionModal]);
+
   const counts = useMemo(() => {
     return {
       all: restaurants.length,
@@ -182,51 +214,117 @@ export default function AdminRestaurantApprovalManager({
     });
   }, [restaurants, activeStatus, search]);
 
-  async function runAction(restaurant: AdminRestaurant, action: ActionType) {
+  async function runAction(
+    restaurant: AdminRestaurant,
+    action: ActionType
+  ) {
+    const normalizedReason = reason.trim();
+    const requiresReason =
+      action === "REJECT" || action === "SUSPEND";
+
+    if (requiresReason && !normalizedReason) {
+      alert("A reason is required for this action.");
+      return;
+    }
+
+    if (
+      normalizedReason.length >
+      MAX_ACTION_REASON_LENGTH
+    ) {
+      alert(
+        "The action reason cannot exceed 1,000 characters."
+      );
+      return;
+    }
+
     try {
       setProcessingId(restaurant.id);
 
-      const response = await fetch(`/api/admin/restaurants/${restaurant.id}`, {
-        method: "PATCH",
-        headers: {
-          "Content-Type": "application/json",
-        },
-        credentials: "include",
-        body: JSON.stringify({
-          action,
-          reason,
-        }),
-      });
+      const response = await fetch(
+        `/api/admin/restaurants/${restaurant.id}`,
+        {
+          method: "PATCH",
+          headers: {
+            "Content-Type": "application/json",
+          },
+          credentials: "include",
+          body: JSON.stringify({
+            action,
+            reason: normalizedReason,
+          }),
+        }
+      );
 
-      const data = await response.json();
+      const data = await response
+        .json()
+        .catch(() => null);
 
-      if (!response.ok) {
-        alert(data.message || "Unable to update the restaurant status.");
+      if (!response.ok || !data?.success) {
+        alert(
+          data?.message ||
+            "Unable to update the restaurant status."
+        );
         return;
       }
 
-      setRestaurants((prev) =>
-        prev.map((item) =>
-          item.id === restaurant.id
-            ? normalizeRestaurant({
-                ...item,
-                ...data.restaurant,
-                priceForTwo: data.restaurant?.priceForTwo
-                  ? String(data.restaurant.priceForTwo)
-                  : item.priceForTwo,
-                createdAt: data.restaurant?.createdAt || item.createdAt,
-                approvedAt: data.restaurant?.approvedAt || item.approvedAt,
-                _count: data.restaurant?._count || item._count,
-              })
-            : item
-        )
+      let updatedRestaurant: AdminRestaurant | null = null;
+
+      setRestaurants((currentRestaurants) =>
+        currentRestaurants.map((item) => {
+          if (item.id !== restaurant.id) {
+            return item;
+          }
+
+          updatedRestaurant = normalizeRestaurant({
+            ...item,
+            ...data.restaurant,
+            priceForTwo:
+              data.restaurant?.priceForTwo !==
+                null &&
+              data.restaurant?.priceForTwo !==
+                undefined
+                ? String(
+                    data.restaurant.priceForTwo
+                  )
+                : item.priceForTwo,
+            createdAt:
+              data.restaurant?.createdAt ||
+              item.createdAt,
+            approvedAt:
+              data.restaurant?.approvedAt ??
+              item.approvedAt,
+            _count:
+              data.restaurant?._count ||
+              item._count,
+          });
+
+          return updatedRestaurant;
+        })
       );
+
+      setSelectedRestaurant((currentRestaurant) => {
+        if (
+          !currentRestaurant ||
+          currentRestaurant.id !== restaurant.id ||
+          !updatedRestaurant
+        ) {
+          return currentRestaurant;
+        }
+
+        return updatedRestaurant;
+      });
 
       setActionModal(null);
       setReason("");
     } catch (error) {
-      console.error("ADMIN_RESTAURANT_ACTION_ERROR", error);
-      alert("Something went wrong. Please try again.");
+      console.error(
+        "ADMIN_RESTAURANT_ACTION_ERROR",
+        error
+      );
+
+      alert(
+        "Unable to update the restaurant status. Please try again."
+      );
     } finally {
       setProcessingId(null);
     }
@@ -344,7 +442,8 @@ export default function AdminRestaurantApprovalManager({
             <Search className="absolute left-4 top-1/2 h-4 w-4 -translate-y-1/2 text-gray-400" />
 
             <input
-              type="text"
+              type="search"
+              aria-label="Search restaurants"
               value={search}
               onChange={(event) => setSearch(event.target.value)}
               placeholder="Search restaurant, vendor, city, or area..."
@@ -570,11 +669,16 @@ export default function AdminRestaurantApprovalManager({
       </div>
 
       {selectedRestaurant && (
-        <div className="fixed inset-0 z-[9999] bg-black/40 p-4">
-          <div className="mx-auto mt-8 max-h-[90vh] max-w-3xl overflow-y-auto rounded-3xl bg-white shadow-2xl">
+        <div className="fixed inset-0 z-[9999] overflow-y-auto bg-black/40 p-4">
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="restaurant-preview-title"
+            className="mx-auto mt-8 max-h-[90vh] max-w-3xl overflow-y-auto rounded-3xl bg-white shadow-2xl"
+          >
             <div className="flex items-center justify-between border-b border-gray-200 p-5">
               <div>
-                <h3 className="text-xl font-bold text-gray-950">
+                <h3 id="restaurant-preview-title" className="text-xl font-bold text-gray-950">
                   {selectedRestaurant.name}
                 </h3>
 
@@ -586,29 +690,63 @@ export default function AdminRestaurantApprovalManager({
               <button
                 type="button"
                 onClick={() => setSelectedRestaurant(null)}
-                className="flex h-10 w-10 items-center justify-center rounded-full bg-gray-100"
+                className="flex h-10 w-10 items-center justify-center rounded-full bg-gray-100 transition hover:bg-gray-200"
+                aria-label="Close restaurant details"
               >
                 <X size={20} />
               </button>
             </div>
 
-            {selectedRestaurant.coverImage && (
-              <img
-                src={selectedRestaurant.coverImage}
-                alt={selectedRestaurant.name}
-                className="h-64 w-full object-cover"
-              />
-            )}
+            {getRestaurantImages(
+              selectedRestaurant
+            ).length > 0 ? (
+              <div className="border-b border-gray-200 p-5">
+                <p className="mb-3 text-sm font-semibold text-gray-700">
+                  Restaurant Images
+                </p>
+
+                <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
+                  {getRestaurantImages(
+                    selectedRestaurant
+                  ).map((image, index) => (
+                    <div
+                      key={`${image}-${index}`}
+                      className="overflow-hidden rounded-2xl bg-gray-100"
+                    >
+                      <img
+                        src={image}
+                        alt={`${selectedRestaurant.name} image ${index + 1}`}
+                        className="h-36 w-full object-cover"
+                      />
+                    </div>
+                  ))}
+                </div>
+              </div>
+            ) : null}
 
             <div className="space-y-5 p-5">
-              <div>
-                <p className="text-sm font-semibold text-gray-700">
-                  Description
-                </p>
+              <div className="grid gap-4 md:grid-cols-2">
+                <div className="rounded-2xl bg-gray-50 p-4">
+                  <p className="text-sm font-semibold text-gray-700">
+                    Short Description
+                  </p>
 
-                <p className="mt-1 text-sm leading-6 text-gray-600">
-                  {selectedRestaurant.description || "No description added"}
-                </p>
+                  <p className="mt-1 whitespace-pre-wrap text-sm leading-6 text-gray-600">
+                    {selectedRestaurant.shortDescription ||
+                      "No short description added"}
+                  </p>
+                </div>
+
+                <div className="rounded-2xl bg-gray-50 p-4">
+                  <p className="text-sm font-semibold text-gray-700">
+                    Full Description
+                  </p>
+
+                  <p className="mt-1 whitespace-pre-wrap text-sm leading-6 text-gray-600">
+                    {selectedRestaurant.description ||
+                      "No description added"}
+                  </p>
+                </div>
               </div>
 
               <div className="grid gap-4 md:grid-cols-2">
@@ -695,15 +833,20 @@ export default function AdminRestaurantApprovalManager({
       )}
 
       {actionModal && (
-        <div className="fixed inset-0 z-[9999] bg-black/40 p-4">
-          <div className="mx-auto mt-24 max-w-lg rounded-3xl bg-white p-6 shadow-2xl">
+        <div className="fixed inset-0 z-[9999] overflow-y-auto bg-black/40 p-4">
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="restaurant-action-title"
+            className="mx-auto mt-24 max-w-lg rounded-3xl bg-white p-6 shadow-2xl"
+          >
             <div className="mb-4 flex items-start gap-3">
               <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-full bg-gray-100">
                 <ShieldAlert className="h-6 w-6 text-gray-700" />
               </div>
 
               <div>
-                <h3 className="text-xl font-bold text-gray-950">
+                <h3 id="restaurant-action-title" className="text-xl font-bold text-gray-950">
                   {actionTitle(actionModal.action)}
                 </h3>
 
@@ -725,10 +868,17 @@ export default function AdminRestaurantApprovalManager({
 
                 <textarea
                   value={reason}
-                  onChange={(event) => setReason(event.target.value)}
+                  maxLength={MAX_ACTION_REASON_LENGTH}
+                  onChange={(event) =>
+                    setReason(event.target.value)
+                  }
                   className="min-h-28 w-full rounded-2xl border border-gray-300 px-4 py-3 text-sm outline-none focus:border-black"
-                  placeholder="Enter the reason..."
+                  placeholder="Enter the reason for this action."
                 />
+
+                <p className="mt-1 text-right text-xs text-gray-400">
+                  {reason.length}/{MAX_ACTION_REASON_LENGTH}
+                </p>
               </div>
             )}
 
@@ -756,8 +906,13 @@ export default function AdminRestaurantApprovalManager({
                 onClick={() =>
                   runAction(actionModal.restaurant, actionModal.action)
                 }
-                disabled={processingId === actionModal.restaurant.id}
-                className="rounded-full bg-black px-5 py-2.5 text-sm font-semibold text-white hover:bg-gray-800 disabled:opacity-60"
+                disabled={
+                  processingId === actionModal.restaurant.id ||
+                  ((actionModal.action === "REJECT" ||
+                    actionModal.action === "SUSPEND") &&
+                    !reason.trim())
+                }
+                className="rounded-full bg-black px-5 py-2.5 text-sm font-semibold text-white hover:bg-gray-800 disabled:cursor-not-allowed disabled:opacity-60"
               >
                 {processingId === actionModal.restaurant.id
                   ? "Processing..."

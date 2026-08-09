@@ -63,7 +63,7 @@ function createDefaultSchedule(): OperatingHourFormState[] {
     isClosed: false,
     openTime: "10:00",
     closeTime: "22:00",
-    slotMinutes: "60",
+    slotMinutes: "",
     lastReservationTime: "",
   }));
 }
@@ -87,7 +87,8 @@ function mergeInitialHours(
       isClosed: savedHour.isClosed,
       openTime: savedHour.openTime || "10:00",
       closeTime: savedHour.closeTime || "22:00",
-      slotMinutes: String(savedHour.slotMinutes || 60),
+      slotMinutes:
+        savedHour.slotMinutes === null ? "" : String(savedHour.slotMinutes),
       lastReservationTime: savedHour.lastReservationTime || "",
     };
   });
@@ -144,7 +145,11 @@ function getPreviewText(hour: OperatingHourFormState) {
   return `${openTime} - ${closeTime} · Last reservation: ${lastReservationTime}`;
 }
 
-function getSlotDurationLabel(value: string) {
+function getSlotDurationLabel(value: string, defaultSlotMinutes: number) {
+  if (!value) {
+    return `Restaurant default (${defaultSlotMinutes} minutes)`;
+  }
+
   const slotMinutes = Number(value);
 
   if (!Number.isInteger(slotMinutes) || slotMinutes <= 0) {
@@ -315,9 +320,19 @@ export default function RestaurantOperatingHoursManager({
         isClosed: false,
         openTime: hour.openTime || "10:00",
         closeTime: hour.closeTime || "22:00",
-        slotMinutes: hour.slotMinutes || "60",
+        slotMinutes: hour.slotMinutes,
       }))
     );
+  }
+
+  function useDefaultSlotForAllDays() {
+    setSchedule((currentSchedule) =>
+      currentSchedule.map((hour) => ({
+        ...hour,
+        slotMinutes: "",
+      }))
+    );
+    setMessage(null);
   }
 
   function resetToDefault() {
@@ -333,14 +348,15 @@ export default function RestaurantOperatingHoursManager({
 
       const openTime = parseTimeToMinutes(hour.openTime);
       const closeTime = parseTimeToMinutes(hour.closeTime);
-      const slotMinutes = Number(hour.slotMinutes);
+      const hasSlotOverride = Boolean(hour.slotMinutes);
+      const slotMinutes = hasSlotOverride ? Number(hour.slotMinutes) : null;
 
       return (
         openTime === null ||
         closeTime === null ||
         closeTime <= openTime ||
-        !Number.isInteger(slotMinutes) ||
-        slotMinutes < 15
+        (hasSlotOverride &&
+          (!Number.isInteger(slotMinutes) || Number(slotMinutes) < 15))
       );
     });
 
@@ -380,7 +396,10 @@ export default function RestaurantOperatingHoursManager({
               isClosed: hour.isClosed,
               openTime: hour.isClosed ? null : hour.openTime,
               closeTime: hour.isClosed ? null : hour.closeTime,
-              slotMinutes: hour.isClosed ? null : Number(hour.slotMinutes),
+              slotMinutes:
+                hour.isClosed || !hour.slotMinutes
+                  ? null
+                  : Number(hour.slotMinutes),
               lastReservationTime:
                 hour.isClosed || !hour.lastReservationTime
                   ? null
@@ -495,6 +514,12 @@ export default function RestaurantOperatingHoursManager({
             <SmallButton onClick={openAllDays} disabled={isSaving}>
               Open All Days
             </SmallButton>
+            <SmallButton
+              onClick={useDefaultSlotForAllDays}
+              disabled={isSaving}
+            >
+              Use Default Slot for All
+            </SmallButton>
           </>
         }
       >
@@ -579,6 +604,9 @@ export default function RestaurantOperatingHoursManager({
                   }
                   className={selectClassName}
                 >
+                  <option value="">
+                    Restaurant default ({restaurant.reservationSlotMinutes} minutes)
+                  </option>
                   <option value="30">30 minutes</option>
                   <option value="45">45 minutes</option>
                   <option value="60">60 minutes</option>
@@ -588,7 +616,10 @@ export default function RestaurantOperatingHoursManager({
 
                 {!hour.isClosed ? (
                   <p className="mt-1 text-xs text-gray-500 dark:text-gray-400">
-                    {getSlotDurationLabel(hour.slotMinutes)}
+                    {getSlotDurationLabel(
+                      hour.slotMinutes,
+                      restaurant.reservationSlotMinutes
+                    )}
                   </p>
                 ) : null}
               </div>
@@ -642,7 +673,7 @@ export default function RestaurantOperatingHoursManager({
               type="button"
               onClick={saveOperatingHours}
               disabled={isSaving}
-              className="inline-flex items-center justify-center rounded-lg bg-brand-500 px-4 py-2.5 text-sm font-medium text-white shadow-sm hover:bg-brand-600 disabled:cursor-not-allowed disabled:opacity-60"
+              className="inline-flex items-center justify-center rounded-lg bg-black px-4 py-2.5 text-sm font-medium text-white shadow-sm hover:bg-gray-600 disabled:cursor-not-allowed disabled:opacity-60"
             >
               {isSaving ? "Saving..." : "Save Operating Hours"}
             </button>

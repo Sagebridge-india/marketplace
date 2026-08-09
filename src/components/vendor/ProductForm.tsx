@@ -1,7 +1,15 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { ChangeEvent, FormEvent, useMemo, useState } from "react";
+import type { ContentLimits } from "@/lib/content-limits";
+import {
+  ChangeEvent,
+  DragEvent,
+  FormEvent,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 
 type CategoryOption = {
   id: string;
@@ -10,12 +18,15 @@ type CategoryOption = {
 
 type ProductFormProps = {
   categories: CategoryOption[];
+  maxImageUploadSizeMb: number;
+  contentLimits: ContentLimits;
 };
 
 type UploadResponse = {
   success?: boolean;
   message?: string;
   urls?: string[];
+  maximumImageUploadSizeMb?: number;
 };
 
 type ProductStatus = "DRAFT" | "ACTIVE" | "INACTIVE" | "OUT_OF_STOCK";
@@ -51,7 +62,15 @@ type CleanProductOption = {
   sortOrder: number;
 };
 
-type UploadTarget = "product" | "gallery" | "specification" | "brand";
+
+const ALLOWED_IMAGE_MIME_TYPES = new Set([
+  "image/jpeg",
+  "image/jpg",
+  "image/png",
+  "image/webp",
+  "image/gif",
+  "image/avif",
+]);
 
 function createId(prefix: string) {
   return `${prefix}-${Date.now()}-${Math.random().toString(36).slice(2)}`;
@@ -73,13 +92,6 @@ function createProductOptionRow(): ProductOptionRow {
   };
 }
 
-function getImageListFromText(value: string) {
-  return value
-    .split(/[\r\n,]+/)
-    .map((url) => url.trim())
-    .filter(Boolean);
-}
-
 function mergeUniqueImages(currentImages: string[], newImages: string[]) {
   return Array.from(
     new Set(
@@ -88,6 +100,12 @@ function mergeUniqueImages(currentImages: string[], newImages: string[]) {
         .filter(Boolean)
     )
   );
+}
+
+function formatMegabytes(value: number) {
+  return Number.isInteger(value)
+    ? String(value)
+    : value.toFixed(2).replace(/\.?0+$/, "");
 }
 
 function getCleanSpecifications(rows: SpecificationRow[]) {
@@ -262,15 +280,30 @@ function UploadIcon() {
   );
 }
 
-export default function ProductForm({ categories }: ProductFormProps) {
+export default function ProductForm({
+  categories,
+  maxImageUploadSizeMb,
+  contentLimits,
+}: ProductFormProps) {
   const router = useRouter();
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+  const safeMaximumImageUploadSizeMb =
+    Number.isFinite(maxImageUploadSizeMb) &&
+    maxImageUploadSizeMb >= 1 &&
+    maxImageUploadSizeMb <= 50
+      ? maxImageUploadSizeMb
+      : 5;
+
+  const maximumImageUploadSizeBytes =
+    safeMaximumImageUploadSizeMb * 1024 * 1024;
 
   const [title, setTitle] = useState("");
   const [categoryId, setCategoryId] = useState(categories[0]?.id || "");
   const [description, setDescription] = useState("");
   const [price, setPrice] = useState("");
   const [currency, setCurrency] = useState("AED");
-  const [stock, setStock] = useState("0");
+  const [stock, setStock] = useState("");
   const [status, setStatus] = useState<ProductStatus>("DRAFT");
 
   const [productImageUrl, setProductImageUrl] = useState("");
@@ -290,9 +323,8 @@ export default function ProductForm({ categories }: ProductFormProps) {
     []
   );
 
-  const [uploadingTarget, setUploadingTarget] = useState<UploadTarget | null>(
-    null
-  );
+  const [isDragging, setIsDragging] = useState(false);
+  const [uploadingImages, setUploadingImages] = useState(false);
   const [loading, setLoading] = useState(false);
   const [message, setMessage] = useState("");
   const [errorMessage, setErrorMessage] = useState("");
@@ -303,10 +335,6 @@ export default function ProductForm({ categories }: ProductFormProps) {
       galleryImageUrls
     );
   }, [productImageUrl, galleryImageUrls]);
-
-  const galleryImageText = useMemo(() => {
-    return galleryImageUrls.join("\n");
-  }, [galleryImageUrls]);
 
   const cleanOptions = useMemo(() => {
     return getCleanProductOptions(productOptions);
@@ -320,26 +348,45 @@ export default function ProductForm({ categories }: ProductFormProps) {
       }, 0);
   }, [productVariants]);
 
-  function removeImage(urlToRemove: string) {
-    if (productImageUrl === urlToRemove) {
-      setProductImageUrl("");
-    }
+  function setProductImages(images: string[]) {
+    const uniqueImages = mergeUniqueImages([], images);
 
-    setGalleryImageUrls((currentImages) =>
-      currentImages.filter((url) => url !== urlToRemove)
+    setProductImageUrl(uniqueImages[0] || "");
+    setGalleryImageUrls(uniqueImages.slice(1));
+  }
+
+  function makePrimaryImage(image: string) {
+    setProductImages([
+      image,
+      ...allProductImages.filter(
+        (currentImage) => currentImage !== image
+      ),
+    ]);
+  }
+
+  function removeImage(imageToRemove: string) {
+    setProductImages(
+      allProductImages.filter(
+        (image) => image !== imageToRemove
+      )
     );
 
-    if (specificationImage === urlToRemove) {
+    if (specificationImage === imageToRemove) {
       setSpecificationImage("");
     }
 
-    if (brandImage === urlToRemove) {
+    if (brandImage === imageToRemove) {
       setBrandImage("");
     }
 
     setProductVariants((currentVariants) =>
       currentVariants.map((variant) =>
-        variant.image === urlToRemove ? { ...variant, image: "" } : variant
+        variant.image === imageToRemove
+          ? {
+              ...variant,
+              image: "",
+            }
+          : variant
       )
     );
   }
@@ -426,20 +473,20 @@ export default function ProductForm({ categories }: ProductFormProps) {
         return existingVariant;
       }
 
-      return {
-        id: `variant-${Date.now()}-${index}-${Math.random()
-          .toString(36)
-          .slice(2)}`,
-        title: getVariantTitle(combination, options),
-        sku: "",
-        options: combination,
-        price: price || "0",
-        currency,
-        stock: stock || "0",
-        image: productImageUrl,
-        isActive: true,
-        isDefault: index === 0,
-      };
+ return {
+  id: `variant-${Date.now()}-${index}-${Math.random()
+    .toString(36)
+    .slice(2)}`,
+  title: getVariantTitle(combination, options),
+  sku: "",
+  options: combination,
+  price: "",
+  currency,
+  stock: "",
+  image: productImageUrl,
+  isActive: true,
+  isDefault: index === 0,
+};      
     });
 
     if (
@@ -506,22 +553,48 @@ export default function ProductForm({ categories }: ProductFormProps) {
     });
   }
 
-  async function handleImageUpload(
-    event: ChangeEvent<HTMLInputElement>,
-    target: UploadTarget
-  ) {
-    const files = Array.from(event.target.files || []);
-
+  async function uploadFiles(files: File[]) {
     if (!files.length) {
       return;
     }
 
-    try {
-      setUploadingTarget(target);
-      setErrorMessage("");
+    const unsupportedFile = files.find(
+      (file) =>
+        file.type &&
+        !ALLOWED_IMAGE_MIME_TYPES.has(file.type)
+    );
+
+    if (unsupportedFile) {
       setMessage("");
+      setErrorMessage(
+        `The selected file "${unsupportedFile.name}" is not supported. Upload a JPG, PNG, WEBP, GIF or AVIF image.`
+      );
+      return;
+    }
+
+    const oversizedFile = files.find(
+      (file) =>
+        file.size > maximumImageUploadSizeBytes
+    );
+
+    if (oversizedFile) {
+      setMessage("");
+      setErrorMessage(
+        `The selected image "${oversizedFile.name}" exceeds the maximum allowed size of ${formatMegabytes(
+          safeMaximumImageUploadSizeMb
+        )} MB per image.`
+      );
+      return;
+    }
+
+    try {
+      setUploadingImages(true);
+      setMessage("");
+      setErrorMessage("");
 
       const formData = new FormData();
+
+      formData.append("folder", "products");
 
       files.forEach((file) => {
         formData.append("files", file);
@@ -533,7 +606,9 @@ export default function ProductForm({ categories }: ProductFormProps) {
         body: formData,
       });
 
-      const data: UploadResponse = await response.json();
+      const data: UploadResponse = await response
+        .json()
+        .catch(() => ({}));
 
       if (response.status === 401) {
         router.push("/login");
@@ -541,50 +616,88 @@ export default function ProductForm({ categories }: ProductFormProps) {
       }
 
       if (!response.ok) {
-        setErrorMessage(data.message || "Unable to upload images.");
-        return;
-      }
-
-      const uploadedUrls = data.urls || [];
-
-      if (!uploadedUrls.length) {
-        setErrorMessage("No image URL was returned after upload.");
-        return;
-      }
-
-      if (target === "product") {
-        const [firstImage, ...remainingImages] = uploadedUrls;
-        setProductImageUrl(firstImage);
-
-        if (remainingImages.length > 0) {
-          setGalleryImageUrls((currentImages) =>
-            mergeUniqueImages(currentImages, remainingImages)
-          );
-        }
-      }
-
-      if (target === "gallery") {
-        setGalleryImageUrls((currentImages) =>
-          mergeUniqueImages(currentImages, uploadedUrls)
+        setErrorMessage(
+          data.message ||
+            "Unable to upload the selected images."
         );
+        return;
       }
 
-      if (target === "specification") {
-        setSpecificationImage(uploadedUrls[0]);
+      const uploadedImages = Array.isArray(data.urls)
+        ? data.urls.filter(
+            (url): url is string =>
+              typeof url === "string" &&
+              Boolean(url.trim())
+          )
+        : [];
+
+      if (!uploadedImages.length) {
+        setErrorMessage(
+          "The upload completed without returning an image."
+        );
+        return;
       }
 
-      if (target === "brand") {
-        setBrandImage(uploadedUrls[0]);
-      }
+      setProductImages(
+        mergeUniqueImages(
+          allProductImages,
+          uploadedImages
+        )
+      );
 
-      setMessage(data.message || "Images uploaded successfully.");
-      event.target.value = "";
+      setMessage(
+        data.message ||
+          `${uploadedImages.length} image${
+            uploadedImages.length === 1 ? "" : "s"
+          } uploaded successfully.`
+      );
     } catch (error) {
-      console.error("PRODUCT_IMAGE_UPLOAD_ERROR", error);
-      setErrorMessage("Something went wrong while uploading images.");
+      console.error(
+        "PRODUCT_IMAGE_UPLOAD_ERROR",
+        error
+      );
+
+      setErrorMessage(
+        "Something went wrong while uploading the selected images."
+      );
     } finally {
-      setUploadingTarget(null);
+      setUploadingImages(false);
     }
+  }
+
+  async function handleImageUpload(
+    event: ChangeEvent<HTMLInputElement>
+  ) {
+    const input = event.currentTarget;
+    const files = Array.from(input.files || []);
+
+    await uploadFiles(files);
+    input.value = "";
+  }
+
+  function handleDragOver(
+    event: DragEvent<HTMLDivElement>
+  ) {
+    event.preventDefault();
+    setIsDragging(true);
+  }
+
+  function handleDragLeave(
+    event: DragEvent<HTMLDivElement>
+  ) {
+    event.preventDefault();
+    setIsDragging(false);
+  }
+
+  async function handleDrop(
+    event: DragEvent<HTMLDivElement>
+  ) {
+    event.preventDefault();
+    setIsDragging(false);
+
+    await uploadFiles(
+      Array.from(event.dataTransfer.files || [])
+    );
   }
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
@@ -594,6 +707,27 @@ export default function ProductForm({ categories }: ProductFormProps) {
       setLoading(true);
       setMessage("");
       setErrorMessage("");
+
+      if (description.trim().length > contentLimits.description) {
+        setErrorMessage(
+          `The product description cannot exceed ${contentLimits.description} characters.`
+        );
+        return;
+      }
+
+      if (exchangePolicy.trim().length > contentLimits.exchangePolicy) {
+        setErrorMessage(
+          `The exchange policy cannot exceed ${contentLimits.exchangePolicy} characters.`
+        );
+        return;
+      }
+
+      if (refundPolicy.trim().length > contentLimits.refundPolicy) {
+        setErrorMessage(
+          `The refund policy cannot exceed ${contentLimits.refundPolicy} characters.`
+        );
+        return;
+      }
 
       const options = getCleanProductOptions(productOptions);
       const variants = getCleanProductVariants(productVariants, options);
@@ -648,7 +782,7 @@ export default function ProductForm({ categories }: ProductFormProps) {
       setTitle("");
       setDescription("");
       setPrice("");
-      setStock("0");
+      setStock("");
       setStatus("DRAFT");
       setProductImageUrl("");
       setGalleryImageUrls([]);
@@ -743,9 +877,17 @@ export default function ProductForm({ categories }: ProductFormProps) {
               <textarea
                 value={description}
                 onChange={(event) => setDescription(event.target.value)}
+                maxLength={contentLimits.description}
                 placeholder="Write a detailed product description."
                 className="min-h-[140px] w-full rounded-lg border border-gray-300 bg-transparent px-4 py-3 text-sm text-gray-800 placeholder:text-gray-400 focus:border-brand-500 focus:outline-none focus:ring-3 focus:ring-brand-500/10 dark:border-gray-700 dark:bg-gray-900 dark:text-white/90 dark:placeholder:text-white/30"
               />
+
+              <div className="mt-2 flex items-center justify-between gap-3 text-xs text-gray-500 dark:text-gray-400">
+                <span>Maximum {contentLimits.description} characters.</span>
+                <span>
+                  {description.length}/{contentLimits.description}
+                </span>
+              </div>
             </div>
 
             <div className="lg:col-span-3">
@@ -825,154 +967,175 @@ export default function ProductForm({ categories }: ProductFormProps) {
         </section>
 
         <section className="rounded-2xl border border-gray-200 bg-white p-5 shadow-sm dark:border-gray-800 dark:bg-white/[0.03]">
-          <div className="mb-5">
-            <p className="text-sm font-medium text-brand-500">Media</p>
+          <div className="mb-5 flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+            <div>
+              <h3 className="text-base font-semibold text-gray-900 dark:text-white">
+                Product Images
+              </h3>
 
-            <h2 className="text-lg font-semibold text-gray-800 dark:text-white/90">
-              Product Image and Gallery
-            </h2>
+              <p className="mt-1 text-sm text-gray-500 dark:text-gray-400">
+                Upload high-quality product images. Image paths remain internal
+                and are not displayed in the form.
+              </p>
+            </div>
+
+            <span className="inline-flex w-fit rounded-full bg-gray-100 px-3 py-1.5 text-xs font-semibold text-gray-600 dark:bg-gray-800 dark:text-gray-300">
+              {allProductImages.length} image
+              {allProductImages.length === 1 ? "" : "s"}
+            </span>
           </div>
 
-          <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
-            <div>
-              <label className="mb-2 block text-sm font-medium text-gray-700 dark:text-gray-300">
-                Product Image
-              </label>
+          <div
+            onDragOver={handleDragOver}
+            onDragLeave={handleDragLeave}
+            onDrop={(event) => {
+              void handleDrop(event);
+            }}
+            className={`flex min-h-[190px] flex-col items-center justify-center rounded-2xl border-2 border-dashed px-6 py-8 text-center transition ${
+              isDragging
+                ? "border-brand-500 bg-brand-50 dark:bg-brand-500/10"
+                : "border-gray-300 bg-gray-50 hover:border-brand-400 dark:border-gray-700 dark:bg-gray-900"
+            }`}
+          >
+            <input
+              ref={fileInputRef}
+              type="file"
+              accept="image/jpeg,image/png,image/webp,image/gif,image/avif"
+              multiple
+              onChange={(event) => {
+                void handleImageUpload(event);
+              }}
+              disabled={uploadingImages}
+              className="sr-only"
+            />
 
-              <input
-                id="product-image-upload"
-                type="file"
-                accept="image/*"
-                onChange={(event) => handleImageUpload(event, "product")}
-                disabled={Boolean(uploadingTarget)}
-                className="hidden"
-              />
-
-              <label
-                htmlFor="product-image-upload"
-                className="flex min-h-[180px] cursor-pointer flex-col items-center justify-center rounded-2xl border border-dashed border-gray-300 bg-gray-50 px-5 text-center text-gray-700 transition hover:bg-gray-100 dark:border-gray-700 dark:bg-gray-900 dark:text-gray-300 dark:hover:bg-gray-800"
-              >
-                <span className="mb-3 flex h-12 w-12 items-center justify-center rounded-full border border-gray-200 bg-white text-gray-600 shadow-sm dark:border-gray-700 dark:bg-gray-800 dark:text-gray-300">
-                  <UploadIcon />
-                </span>
-
-                <span className="text-sm font-semibold">
-                  {uploadingTarget === "product"
-                    ? "Uploading Product Image..."
-                    : "Upload Product Image"}
-                </span>
-              </label>
-
-              <input
-                type="text"
-                value={productImageUrl}
-                onChange={(event) => setProductImageUrl(event.target.value)}
-                placeholder="/uploads/products/main-image.jpg"
-                className="mt-4 h-11 w-full rounded-lg border border-gray-300 bg-transparent px-4 py-2.5 text-sm text-gray-800 placeholder:text-gray-400 focus:border-brand-500 focus:outline-none focus:ring-3 focus:ring-brand-500/10 dark:border-gray-700 dark:bg-gray-900 dark:text-white/90 dark:placeholder:text-white/30"
-              />
-
-              {productImageUrl ? (
-                <div className="mt-4 h-32 w-32 overflow-hidden rounded-2xl border border-gray-200 bg-gray-50 dark:border-gray-800">
-                  <img
-                    src={productImageUrl}
-                    alt="Product preview"
-                    className="h-full w-full object-cover"
-                  />
-                </div>
-              ) : null}
+            <div className="flex h-12 w-12 items-center justify-center rounded-xl bg-gray-900 text-white dark:bg-white dark:text-gray-900">
+              <UploadIcon />
             </div>
 
-            <div>
-              <label className="mb-2 block text-sm font-medium text-gray-700 dark:text-gray-300">
-                Gallery Images
-              </label>
+            <p className="mt-4 font-semibold text-gray-900 dark:text-white">
+              Drag and drop images here
+            </p>
 
-              <input
-                id="gallery-image-upload"
-                type="file"
-                accept="image/*"
-                multiple
-                onChange={(event) => handleImageUpload(event, "gallery")}
-                disabled={Boolean(uploadingTarget)}
-                className="hidden"
-              />
+            <p className="mt-1 text-sm text-gray-500 dark:text-gray-400">
+              JPG, PNG, WEBP, GIF or AVIF. Maximum{" "}
+              {formatMegabytes(safeMaximumImageUploadSizeMb)} MB per image.
+            </p>
 
-              <label
-                htmlFor="gallery-image-upload"
-                className="flex min-h-[180px] cursor-pointer flex-col items-center justify-center rounded-2xl border border-dashed border-gray-300 bg-gray-50 px-5 text-center text-gray-700 transition hover:bg-gray-100 dark:border-gray-700 dark:bg-gray-900 dark:text-gray-300 dark:hover:bg-gray-800"
-              >
-                <span className="mb-3 flex h-12 w-12 items-center justify-center rounded-full border border-gray-200 bg-white text-gray-600 shadow-sm dark:border-gray-700 dark:bg-gray-800 dark:text-gray-300">
-                  <UploadIcon />
-                </span>
-
-                <span className="text-sm font-semibold">
-                  {uploadingTarget === "gallery"
-                    ? "Uploading Gallery Images..."
-                    : "Upload Gallery Images"}
-                </span>
-              </label>
-
-              <textarea
-                value={galleryImageText}
-                onChange={(event) =>
-                  setGalleryImageUrls(getImageListFromText(event.target.value))
-                }
-                placeholder={`/uploads/products/one.jpg\n/uploads/products/two.jpg`}
-                className="mt-4 min-h-[88px] w-full rounded-lg border border-gray-300 bg-transparent px-4 py-3 text-sm text-gray-800 placeholder:text-gray-400 focus:border-brand-500 focus:outline-none focus:ring-3 focus:ring-brand-500/10 dark:border-gray-700 dark:bg-gray-900 dark:text-white/90 dark:placeholder:text-white/30"
-              />
-            </div>
+            <button
+              type="button"
+              onClick={() => fileInputRef.current?.click()}
+              disabled={uploadingImages}
+              className="mt-4 inline-flex items-center justify-center rounded-full bg-gray-900 px-5 py-2.5 text-sm font-medium text-white transition hover:bg-gray-800 disabled:cursor-not-allowed disabled:opacity-60 dark:bg-white dark:text-gray-900"
+            >
+              {uploadingImages
+                ? "Uploading Images..."
+                : "Choose Images"}
+            </button>
           </div>
 
           {allProductImages.length > 0 ? (
-            <div className="mt-6 grid grid-cols-2 gap-4 md:grid-cols-4 xl:grid-cols-5">
-              {allProductImages.map((url, index) => (
-                <div
-                  key={`${url}-${index}`}
-                  className="overflow-hidden rounded-2xl border border-gray-200 bg-white shadow-sm dark:border-gray-800 dark:bg-white/[0.03]"
-                >
-                  <div className="aspect-square overflow-hidden bg-gray-100 dark:bg-gray-900">
-                    <img
-                      src={url}
-                      alt="Uploaded product preview"
-                      className="h-full w-full object-cover"
-                    />
-                  </div>
+            <div className="mt-5 grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
+              {allProductImages.map((image, index) => {
+                const isPrimary = index === 0;
+                const isSpecificationImage =
+                  specificationImage === image;
+                const isBrandImage =
+                  brandImage === image;
 
-                  <div className="space-y-2 p-3">
-                    <p className="truncate text-xs text-gray-600 dark:text-gray-400">
-                      {url}
-                    </p>
+                return (
+                  <article
+                    key={image}
+                    className="overflow-hidden rounded-2xl border border-gray-200 bg-white shadow-sm dark:border-gray-800 dark:bg-gray-900"
+                  >
+                    <div className="relative aspect-[4/3] overflow-hidden bg-gray-100">
+                      <img
+                        src={image}
+                        alt={`Product image ${index + 1}`}
+                        className="h-full w-full object-cover"
+                      />
 
-                    <div className="flex flex-wrap gap-2">
+                      <div className="absolute left-3 top-3 flex flex-wrap gap-2">
+                        {isPrimary ? (
+                          <span className="rounded-full bg-gray-900 px-2.5 py-1 text-[11px] font-semibold text-white">
+                            Primary
+                          </span>
+                        ) : null}
+
+                        {isSpecificationImage ? (
+                          <span className="rounded-full bg-blue-600 px-2.5 py-1 text-[11px] font-semibold text-white">
+                            Specifications
+                          </span>
+                        ) : null}
+
+                        {isBrandImage ? (
+                          <span className="rounded-full bg-violet-600 px-2.5 py-1 text-[11px] font-semibold text-white">
+                            Brand
+                          </span>
+                        ) : null}
+                      </div>
+                    </div>
+
+                    <div className="space-y-2 p-3">
+                      {!isPrimary ? (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            makePrimaryImage(image)
+                          }
+                          className="w-full rounded-lg border border-gray-300 px-3 py-2 text-xs font-medium text-gray-700 transition hover:bg-gray-50 dark:border-gray-700 dark:text-gray-300 dark:hover:bg-gray-800"
+                        >
+                          Make Primary
+                        </button>
+                      ) : null}
+
+                      <div className="grid grid-cols-2 gap-2">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setSpecificationImage(image)
+                          }
+                          className={`rounded-lg border px-2 py-2 text-[11px] font-medium transition ${
+                            isSpecificationImage
+                              ? "border-blue-500 bg-blue-50 text-blue-700"
+                              : "border-gray-300 text-gray-700 hover:bg-gray-50 dark:border-gray-700 dark:text-gray-300 dark:hover:bg-gray-800"
+                          }`}
+                        >
+                          Specifications
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setBrandImage(image)
+                          }
+                          className={`rounded-lg border px-2 py-2 text-[11px] font-medium transition ${
+                            isBrandImage
+                              ? "border-violet-500 bg-violet-50 text-violet-700"
+                              : "border-gray-300 text-gray-700 hover:bg-gray-50 dark:border-gray-700 dark:text-gray-300 dark:hover:bg-gray-800"
+                          }`}
+                        >
+                          Brand
+                        </button>
+                      </div>
+
                       <button
                         type="button"
-                        onClick={() => setSpecificationImage(url)}
-                        className="rounded-lg bg-gray-100 px-3 py-1.5 text-xs font-medium text-gray-700 hover:bg-gray-200 dark:bg-gray-800 dark:text-gray-300"
-                      >
-                        Specification
-                      </button>
-
-                      <button
-                        type="button"
-                        onClick={() => setBrandImage(url)}
-                        className="rounded-lg bg-gray-100 px-3 py-1.5 text-xs font-medium text-gray-700 hover:bg-gray-200 dark:bg-gray-800 dark:text-gray-300"
-                      >
-                        Brand
-                      </button>
-
-                      <button
-                        type="button"
-                        onClick={() => removeImage(url)}
-                        className="rounded-lg bg-red-50 px-3 py-1.5 text-xs font-medium text-red-600 hover:bg-red-100 dark:bg-red-500/10 dark:text-red-400"
+                        onClick={() => removeImage(image)}
+                        className="w-full rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs font-medium text-red-700 transition hover:bg-red-100 dark:border-red-500/20 dark:bg-red-500/10 dark:text-red-400"
                       >
                         Remove
                       </button>
                     </div>
-                  </div>
-                </div>
-              ))}
+                  </article>
+                );
+              })}
             </div>
-          ) : null}
+          ) : (
+            <div className="mt-4 rounded-xl bg-gray-50 px-4 py-4 text-center text-sm text-gray-500 dark:bg-gray-900 dark:text-gray-400">
+              No product images have been uploaded.
+            </div>
+          )}
         </section>
 
         <section className="rounded-2xl border border-gray-200 bg-white p-5 shadow-sm dark:border-gray-800 dark:bg-white/[0.03]">
@@ -1123,58 +1286,104 @@ export default function ProductForm({ categories }: ProductFormProps) {
                   </div>
 
                   <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
-                    <input
-                      type="text"
-                      value={variant.title}
-                      onChange={(event) =>
-                        updateVariant(variant.id, "title", event.target.value)
-                      }
-                      placeholder="Variant title"
-                      className="h-11 rounded-lg border border-gray-300 bg-transparent px-4 py-2.5 text-sm text-gray-800 focus:border-brand-500 focus:outline-none dark:border-gray-700 dark:bg-gray-900 dark:text-white/90 lg:col-span-3"
-                    />
+                    <div className="lg:col-span-3 lg:pt-[22px]">
+                      <input
+                        type="text"
+                        value={variant.title}
+                        onChange={(event) =>
+                          updateVariant(
+                            variant.id,
+                            "title",
+                            event.target.value
+                          )
+                        }
+                        placeholder="Variant title"
+                        className="h-11 w-full rounded-lg border border-gray-300 bg-transparent px-4 py-2.5 text-sm text-gray-800 focus:border-brand-500 focus:outline-none dark:border-gray-700 dark:bg-gray-900 dark:text-white/90"
+                      />
+                    </div>
 
-                    <input
-                      type="text"
-                      value={variant.sku}
-                      onChange={(event) =>
-                        updateVariant(variant.id, "sku", event.target.value)
-                      }
-                      placeholder="SKU"
-                      className="h-11 rounded-lg border border-gray-300 bg-transparent px-4 py-2.5 text-sm text-gray-800 focus:border-brand-500 focus:outline-none dark:border-gray-700 dark:bg-gray-900 dark:text-white/90 lg:col-span-2"
-                    />
+                    <div className="lg:col-span-2 lg:pt-[22px]">
+                      <input
+                        type="text"
+                        value={variant.sku}
+                        onChange={(event) =>
+                          updateVariant(
+                            variant.id,
+                            "sku",
+                            event.target.value
+                          )
+                        }
+                        placeholder="SKU"
+                        className="h-11 w-full rounded-lg border border-gray-300 bg-transparent px-4 py-2.5 text-sm text-gray-800 focus:border-brand-500 focus:outline-none dark:border-gray-700 dark:bg-gray-900 dark:text-white/90"
+                      />
+                    </div>
 
-                    <input
-                      type="number"
-                      min="0"
-                      step="0.01"
-                      value={variant.price}
-                      onChange={(event) =>
-                        updateVariant(variant.id, "price", event.target.value)
-                      }
-                      placeholder="Price"
-                      className="h-11 rounded-lg border border-gray-300 bg-transparent px-4 py-2.5 text-sm text-gray-800 focus:border-brand-500 focus:outline-none dark:border-gray-700 dark:bg-gray-900 dark:text-white/90 lg:col-span-2"
-                    />
+                    <div className="lg:col-span-2">
+                      <label className="mb-1.5 block text-xs font-medium text-gray-600 dark:text-gray-400">
+                        Price
+                      </label>
 
-                    <input
-                      type="number"
-                      min="0"
-                      value={variant.stock}
-                      onChange={(event) =>
-                        updateVariant(variant.id, "stock", event.target.value)
-                      }
-                      placeholder="Stock"
-                      className="h-11 rounded-lg border border-gray-300 bg-transparent px-4 py-2.5 text-sm text-gray-800 focus:border-brand-500 focus:outline-none dark:border-gray-700 dark:bg-gray-900 dark:text-white/90 lg:col-span-2"
-                    />
+                      <input
+                        type="number"
+                        min="0"
+                        step="0.01"
+                        value={variant.price}
+                        onChange={(event) =>
+                          updateVariant(
+                            variant.id,
+                            "price",
+                            event.target.value
+                          )
+                        }
+                        placeholder="Price"
+                        className="h-11 w-full rounded-lg border border-gray-300 bg-transparent px-4 py-2.5 text-sm text-gray-800 focus:border-brand-500 focus:outline-none dark:border-gray-700 dark:bg-gray-900 dark:text-white/90"
+                      />
+                    </div>
 
-                    <input
-                      type="text"
-                      value={variant.image}
-                      onChange={(event) =>
-                        updateVariant(variant.id, "image", event.target.value)
-                      }
-                      placeholder="Variant image URL"
-                      className="h-11 rounded-lg border border-gray-300 bg-transparent px-4 py-2.5 text-sm text-gray-800 focus:border-brand-500 focus:outline-none dark:border-gray-700 dark:bg-gray-900 dark:text-white/90 lg:col-span-3"
-                    />
+                    <div className="lg:col-span-2">
+                      <label className="mb-1.5 block text-xs font-medium text-gray-600 dark:text-gray-400">
+                        Stock
+                      </label>
+
+                      <input
+                        type="number"
+                        min="0"
+                        value={variant.stock}
+                        onChange={(event) =>
+                          updateVariant(
+                            variant.id,
+                            "stock",
+                            event.target.value
+                          )
+                        }
+                        placeholder="Stock"
+                        className="h-11 w-full rounded-lg border border-gray-300 bg-transparent px-4 py-2.5 text-sm text-gray-800 focus:border-brand-500 focus:outline-none dark:border-gray-700 dark:bg-gray-900 dark:text-white/90"
+                      />
+                    </div>
+
+                    <div className="lg:col-span-3">
+                      <label className="mb-1.5 block text-xs font-medium text-gray-600 dark:text-gray-400">
+                        Variant Image
+                      </label>
+
+                      {variant.image ? (
+                        <div className="flex h-11 items-center gap-3 rounded-lg border border-gray-300 bg-transparent px-3 dark:border-gray-700 dark:bg-gray-900">
+                          <img
+                            src={variant.image}
+                            alt={`${variant.title || "Variant"} preview`}
+                            className="h-8 w-8 rounded-md object-cover"
+                          />
+
+                          <span className="truncate text-xs text-gray-600 dark:text-gray-400">
+                            Uploaded image selected
+                          </span>
+                        </div>
+                      ) : (
+                        <div className="flex h-11 items-center rounded-lg border border-dashed border-gray-300 px-3 text-xs text-gray-500 dark:border-gray-700 dark:text-gray-400">
+                          No image selected
+                        </div>
+                      )}
+                    </div>
                   </div>
 
                   <div className="mt-4 flex flex-wrap gap-3">
@@ -1218,9 +1427,11 @@ export default function ProductForm({ categories }: ProductFormProps) {
                         className="h-10 rounded-lg border border-gray-300 bg-white px-3 text-sm text-gray-700 focus:border-brand-500 focus:outline-none dark:border-gray-700 dark:bg-gray-900 dark:text-gray-300"
                       >
                         <option value="">Select Uploaded Image</option>
-                        {allProductImages.map((image) => (
+                        {allProductImages.map((image, imageIndex) => (
                           <option key={`${variant.id}-${image}`} value={image}>
-                            {image}
+                            {image === productImageUrl
+                              ? "Primary product image"
+                              : `Gallery image ${imageIndex}`}
                           </option>
                         ))}
                       </select>
@@ -1297,42 +1508,152 @@ export default function ProductForm({ categories }: ProductFormProps) {
               </div>
             </div>
 
-            <input
-              type="text"
-              value={specificationImage}
-              onChange={(event) => setSpecificationImage(event.target.value)}
-              placeholder="Specification image URL"
-              className="h-11 w-full rounded-lg border border-gray-300 bg-transparent px-4 py-2.5 text-sm text-gray-800 focus:border-brand-500 focus:outline-none dark:border-gray-700 dark:bg-gray-900 dark:text-white/90"
-            />
+            <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
+              <div className="rounded-xl bg-gray-50 p-4 dark:bg-gray-900">
+                <p className="text-sm font-medium text-gray-900 dark:text-white">
+                  Specifications Image
+                </p>
 
-            <input
-              type="text"
-              value={brandImage}
-              onChange={(event) => setBrandImage(event.target.value)}
-              placeholder="Brand image URL"
-              className="h-11 w-full rounded-lg border border-gray-300 bg-transparent px-4 py-2.5 text-sm text-gray-800 focus:border-brand-500 focus:outline-none dark:border-gray-700 dark:bg-gray-900 dark:text-white/90"
-            />
+                <p className="mt-1 text-xs text-gray-500 dark:text-gray-400">
+                  Select an uploaded image using the Specifications button.
+                </p>
 
-            <textarea
-              value={exchangePolicy}
-              onChange={(event) => setExchangePolicy(event.target.value)}
-              placeholder="Exchange policy"
-              className="min-h-[110px] w-full rounded-lg border border-gray-300 bg-transparent px-4 py-3 text-sm text-gray-800 focus:border-brand-500 focus:outline-none dark:border-gray-700 dark:bg-gray-900 dark:text-white/90"
-            />
+                {specificationImage ? (
+                  <div className="mt-4 flex items-center gap-4">
+                    <img
+                      src={specificationImage}
+                      alt="Selected specifications"
+                      className="h-20 w-20 rounded-xl border border-gray-200 bg-white object-cover dark:border-gray-700"
+                    />
 
-            <textarea
-              value={refundPolicy}
-              onChange={(event) => setRefundPolicy(event.target.value)}
-              placeholder="Refund policy"
-              className="min-h-[110px] w-full rounded-lg border border-gray-300 bg-transparent px-4 py-3 text-sm text-gray-800 focus:border-brand-500 focus:outline-none dark:border-gray-700 dark:bg-gray-900 dark:text-white/90"
-            />
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setSpecificationImage("")
+                      }
+                      className="rounded-full border border-gray-300 bg-white px-4 py-2 text-xs font-medium text-gray-700 transition hover:bg-gray-100 dark:border-gray-700 dark:bg-gray-800 dark:text-gray-300"
+                    >
+                      Clear Selection
+                    </button>
+                  </div>
+                ) : (
+                  <p className="mt-3 text-sm text-gray-400">
+                    No image selected.
+                  </p>
+                )}
+              </div>
 
-            <textarea
-              value={aboutBrand}
-              onChange={(event) => setAboutBrand(event.target.value)}
-              placeholder="About brand"
-              className="min-h-[130px] w-full rounded-lg border border-gray-300 bg-transparent px-4 py-3 text-sm text-gray-800 focus:border-brand-500 focus:outline-none dark:border-gray-700 dark:bg-gray-900 dark:text-white/90"
-            />
+              <div className="rounded-xl bg-gray-50 p-4 dark:bg-gray-900">
+                <p className="text-sm font-medium text-gray-900 dark:text-white">
+                  Brand Image
+                </p>
+
+                <p className="mt-1 text-xs text-gray-500 dark:text-gray-400">
+                  Select an uploaded image using the Brand button.
+                </p>
+
+                {brandImage ? (
+                  <div className="mt-4 flex items-center gap-4">
+                    <img
+                      src={brandImage}
+                      alt="Selected brand"
+                      className="h-20 w-20 rounded-xl border border-gray-200 bg-white object-cover dark:border-gray-700"
+                    />
+
+                    <button
+                      type="button"
+                      onClick={() => setBrandImage("")}
+                      className="rounded-full border border-gray-300 bg-white px-4 py-2 text-xs font-medium text-gray-700 transition hover:bg-gray-100 dark:border-gray-700 dark:bg-gray-800 dark:text-gray-300"
+                    >
+                      Clear Selection
+                    </button>
+                  </div>
+                ) : (
+                  <p className="mt-3 text-sm text-gray-400">
+                    No image selected.
+                  </p>
+                )}
+              </div>
+            </div>
+
+            <div>
+              <label className="mb-2 block text-sm font-medium text-gray-700 dark:text-gray-300">
+                Exchange Policy
+              </label>
+
+              <textarea
+                value={exchangePolicy}
+                onChange={(event) => setExchangePolicy(event.target.value)}
+                maxLength={contentLimits.exchangePolicy}
+                placeholder="Explain the conditions and process for product exchanges."
+                className="min-h-[110px] w-full rounded-lg border border-gray-300 bg-transparent px-4 py-3 text-sm text-gray-800 focus:border-brand-500 focus:outline-none dark:border-gray-700 dark:bg-gray-900 dark:text-white/90"
+              />
+
+
+
+              <div className="mt-2 flex items-center justify-between text-xs text-gray-500 dark:text-gray-400">
+
+
+                <span>Maximum {contentLimits.exchangePolicy} characters.</span>
+
+
+                <span>
+
+
+                  {exchangePolicy.length}/{contentLimits.exchangePolicy}
+
+
+                </span>
+
+
+              </div>
+            </div>
+
+            <div>
+              <label className="mb-2 block text-sm font-medium text-gray-700 dark:text-gray-300">
+                Refund Policy
+              </label>
+
+              <textarea
+                value={refundPolicy}
+                onChange={(event) => setRefundPolicy(event.target.value)}
+                maxLength={contentLimits.refundPolicy}
+                placeholder="Explain the conditions and process for refunds."
+                className="min-h-[110px] w-full rounded-lg border border-gray-300 bg-transparent px-4 py-3 text-sm text-gray-800 focus:border-brand-500 focus:outline-none dark:border-gray-700 dark:bg-gray-900 dark:text-white/90"
+              />
+
+
+
+              <div className="mt-2 flex items-center justify-between text-xs text-gray-500 dark:text-gray-400">
+
+
+                <span>Maximum {contentLimits.refundPolicy} characters.</span>
+
+
+                <span>
+
+
+                  {refundPolicy.length}/{contentLimits.refundPolicy}
+
+
+                </span>
+
+
+              </div>
+            </div>
+
+            <div>
+              <label className="mb-2 block text-sm font-medium text-gray-700 dark:text-gray-300">
+                About the Brand
+              </label>
+
+              <textarea
+                value={aboutBrand}
+                onChange={(event) => setAboutBrand(event.target.value)}
+                placeholder="Provide customer-facing information about the brand."
+                className="min-h-[130px] w-full rounded-lg border border-gray-300 bg-transparent px-4 py-3 text-sm text-gray-800 focus:border-brand-500 focus:outline-none dark:border-gray-700 dark:bg-gray-900 dark:text-white/90"
+              />
+            </div>
           </div>
         </section>
 
@@ -1350,7 +1671,7 @@ export default function ProductForm({ categories }: ProductFormProps) {
             disabled={loading}
             className="rounded-lg bg-gray-200 px-5 py-2.5 text-sm font-medium text-gray-900 hover:bg-gray-300 disabled:cursor-not-allowed disabled:opacity-60"
           >
-            {loading ? "Creating Product..." : "Create Product"}
+            {loading ? "Adding Product..." : "Add Product"}
           </button>
         </div>
       </form>

@@ -110,7 +110,7 @@ export default async function VendorRestaurantOperatingHoursPage({
         <div className="flex flex-col gap-3 sm:flex-row">
           <Link
             href={`/vendor/restaurants/${restaurant.id}/tables`}
-            className="inline-flex items-center justify-center rounded-lg bg-brand-500 px-4 py-2.5 text-sm font-medium text-white shadow-sm hover:bg-brand-600"
+            className="inline-flex items-center justify-center rounded-lg bg-black px-4 py-2.5 text-sm font-medium text-white shadow-sm hover:bg-gray-600"
           >
             Manage Tables
           </Link>

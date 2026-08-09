@@ -1,6 +1,7 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
+import type { ReactNode } from "react";
 
 type SpecificationItem = {
   label: string;
@@ -15,18 +16,24 @@ type ReviewItem = {
   createdAt?: string;
 };
 
+export type DetailInfoCustomTab = {
+  key: string;
+  label: string;
+  content: ReactNode;
+};
+
 type DetailInfoTabsProps = {
+  customTabs?: DetailInfoCustomTab[];
+  initialCustomTabKey?: string;
   specifications?: SpecificationItem[];
   specificationImage?: string | null;
   exchangeRefundTitle?: string;
   exchangeRefundText?: string;
   reviews?: ReviewItem[];
-  aboutBrandTitle?: string;
-  aboutBrandText?: string;
   aboutBrandImage?: string | null;
 };
 
-type TabKey = "specifications" | "exchange" | "reviews" | "about";
+type TabKey = "specifications" | "exchange" | "reviews";
 
 type PolicySection = {
   title: string;
@@ -45,10 +52,6 @@ const tabs: { key: TabKey; label: string }[] = [
   {
     key: "reviews",
     label: "Customer Reviews",
-  },
-  {
-    key: "about",
-    label: "About Brand",
   },
 ];
 
@@ -131,46 +134,63 @@ function parsePolicySections(title: string, text: string): PolicySection[] {
 }
 
 export default function DetailInfoTabs({
+  customTabs,
+  initialCustomTabKey,
   specifications = [],
   specificationImage,
   exchangeRefundTitle = "Our Returns",
   exchangeRefundText = "All purchases are eligible for exchange or refund within the allowed return period. Requests must be submitted within the validity period for review. Once approved, refunds will be processed to the original method of payment in accordance with standard processing timelines. After the return period has elapsed, purchases shall be considered final and non-refundable.",
   reviews = [],
-  aboutBrandTitle = "About Brand",
-  aboutBrandText = "This brand focuses on quality, trust and a better customer experience. More information about this brand will be available soon.",
   aboutBrandImage,
 }: DetailInfoTabsProps) {
-  const [activeTab, setActiveTab] = useState<TabKey>("specifications");
+  const [activeTab, setActiveTab] = useState<string>(
+    initialCustomTabKey || customTabs?.[0]?.key || "specifications"
+  );
+
+  const visibleTabs = useMemo(
+    () =>
+      customTabs?.length
+        ? customTabs.map((tab) => ({ key: tab.key, label: tab.label }))
+        : tabs,
+    [customTabs]
+  );
+
+  useEffect(() => {
+    if (visibleTabs.some((tab) => tab.key === activeTab)) {
+      return;
+    }
+
+    setActiveTab(visibleTabs[0]?.key || "specifications");
+  }, [activeTab, visibleTabs]);
+
+  const activeCustomTab = customTabs?.find((tab) => tab.key === activeTab) || null;
 
   const policySections = useMemo(() => {
     return parsePolicySections(exchangeRefundTitle, exchangeRefundText);
   }, [exchangeRefundTitle, exchangeRefundText]);
 
-  const aboutBrandParagraphs = useMemo(() => {
-    return parseParagraphs(aboutBrandText);
-  }, [aboutBrandText]);
-
   return (
-    <section className="mt-16 border-t border-gray-100 pt-10">
-      <div className="border-b border-gray-200">
-        <div className="grid grid-cols-2 gap-0 sm:grid-cols-4">
-          {tabs.map((tab) => (
-            <button
-              key={tab.key}
-              type="button"
-              onClick={() => setActiveTab(tab.key)}
-              className={`border-b-2 px-2 pb-4 text-center font-heading text-xs uppercase tracking-wide transition sm:text-sm ${
-                activeTab === tab.key
-                  ? "border-black text-black"
-                  : "border-transparent text-gray-400 hover:text-black"
-              }`}
-            >
-              {tab.label}
-            </button>
-          ))}
-        </div>
+    <section className="mt-14 sm:mt-20">
+      <div className="flex items-center gap-8 overflow-x-auto border-b border-[#d8d8d8]">
+        {visibleTabs.map((tab) => (
+          <button
+            key={tab.key}
+            type="button"
+            onClick={() => setActiveTab(tab.key)}
+            className={`shrink-0 whitespace-nowrap border-b-2 pb-3 font-heading text-[16px] uppercase tracking-wide transition sm:text-[20px] ${
+              activeTab === tab.key
+                ? "border-black text-black"
+                : "border-transparent text-[#b6b6b6]"
+            }`}
+          >
+            {tab.label}
+          </button>
+        ))}
       </div>
 
+      {activeCustomTab ? (
+        activeCustomTab.content
+      ) : (
       <div className="py-10">
         {activeTab === "specifications" ? (
           <div className="grid gap-10 lg:grid-cols-2 lg:items-start">
@@ -308,41 +328,8 @@ export default function DetailInfoTabs({
             )}
           </div>
         ) : null}
-
-        {activeTab === "about" ? (
-          <div className="grid gap-10 lg:grid-cols-2 lg:items-start">
-            <div className="overflow-hidden rounded-3xl bg-gray-100">
-              {aboutBrandImage ? (
-                <img
-                  src={aboutBrandImage}
-                  alt={aboutBrandTitle}
-                  className="h-[380px] w-full object-cover sm:h-[460px]"
-                />
-              ) : (
-                <div className="flex h-[380px] w-full items-center justify-center text-sm text-gray-400 sm:h-[460px]">
-                  Brand image not available
-                </div>
-              )}
-            </div>
-
-            <div>
-              <h2 className="font-heading text-2xl uppercase tracking-wide text-gray-900">
-                {aboutBrandTitle}
-              </h2>
-
-              <div className="mt-6 space-y-5 text-sm leading-7 text-gray-600">
-                {aboutBrandParagraphs.length > 0 ? (
-                  aboutBrandParagraphs.map((paragraph, index) => (
-                    <p key={index}>{paragraph}</p>
-                  ))
-                ) : (
-                  <p>Brand information will be available soon.</p>
-                )}
-              </div>
-            </div>
-          </div>
-        ) : null}
       </div>
+      )}
     </section>
   );
 }

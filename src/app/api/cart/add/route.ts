@@ -19,6 +19,14 @@ function getOptionalId(value: unknown) {
   return id.length > 0 ? id : null;
 }
 
+function getVendorApprovalErrorMessage(type: "product" | "service") {
+  if (type === "product") {
+    return "This product is currently unavailable because the vendor account is not approved.";
+  }
+
+  return "This service is currently unavailable because the vendor account is not approved.";
+}
+
 export async function POST(request: Request) {
   try {
     const user = await getCurrentUser();
@@ -43,7 +51,7 @@ export async function POST(request: Request) {
       );
     }
 
-    const body = await request.json();
+    const body = await request.json().catch(() => ({}));
 
     const productId = getOptionalId(body.productId);
     const serviceId = getOptionalId(body.serviceId);
@@ -96,23 +104,38 @@ export async function POST(request: Request) {
     });
 
     if (productId) {
-      const product = await prisma.product.findFirst({
+      const product = await prisma.product.findUnique({
         where: {
           id: productId,
-          status: ProductStatus.ACTIVE,
+        },
+        include: {
           vendor: {
-            status: VendorStatus.APPROVED,
+            select: {
+              id: true,
+              businessName: true,
+              status: true,
+            },
           },
         },
       });
 
-      if (!product) {
+      if (!product || product.status !== ProductStatus.ACTIVE) {
         return NextResponse.json(
           {
             success: false,
             message: "Product was not found or is currently inactive.",
           },
           { status: 404 }
+        );
+      }
+
+      if (product.vendorId && product.vendor?.status !== VendorStatus.APPROVED) {
+        return NextResponse.json(
+          {
+            success: false,
+            message: getVendorApprovalErrorMessage("product"),
+          },
+          { status: 400 }
         );
       }
 
@@ -127,7 +150,8 @@ export async function POST(request: Request) {
         return NextResponse.json(
           {
             success: false,
-            message: "Please select a product variation before adding this item to the cart.",
+            message:
+              "Please select a product variation before adding this item to the cart.",
           },
           { status: 400 }
         );
@@ -153,7 +177,7 @@ export async function POST(request: Request) {
         );
       }
 
-      const selectedPrice = selectedVariant?.price || product.price;
+      const selectedPrice = selectedVariant?.price ?? product.price;
       const selectedCurrency = selectedVariant?.currency || product.currency;
       const availableStock = selectedVariant?.stock ?? product.stock ?? 0;
 
@@ -218,23 +242,38 @@ export async function POST(request: Request) {
     }
 
     if (serviceId) {
-      const service = await prisma.service.findFirst({
+      const service = await prisma.service.findUnique({
         where: {
           id: serviceId,
-          status: ServiceStatus.ACTIVE,
+        },
+        include: {
           vendor: {
-            status: VendorStatus.APPROVED,
+            select: {
+              id: true,
+              businessName: true,
+              status: true,
+            },
           },
         },
       });
 
-      if (!service) {
+      if (!service || service.status !== ServiceStatus.ACTIVE) {
         return NextResponse.json(
           {
             success: false,
             message: "Service was not found or is currently inactive.",
           },
           { status: 404 }
+        );
+      }
+
+      if (service.vendorId && service.vendor?.status !== VendorStatus.APPROVED) {
+        return NextResponse.json(
+          {
+            success: false,
+            message: getVendorApprovalErrorMessage("service"),
+          },
+          { status: 400 }
         );
       }
 

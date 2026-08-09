@@ -1,7 +1,28 @@
 import Link from "next/link";
 import { revalidatePath } from "next/cache";
 import { notFound, redirect } from "next/navigation";
-import type { OrderStatus, PaymentStatus, Prisma } from "@prisma/client";
+import type {
+  DeliveryTimePeriod,
+  OrderStatus,
+  PaymentStatus,
+  Prisma,
+} from "@prisma/client";
+import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
+import {
+  faArrowLeft,
+  faBagShopping,
+  faCalendarDays,
+  faCheck,
+  faCircleInfo,
+  faClock,
+  faCreditCard,
+  faEnvelope,
+  faLocationDot,
+  faReceipt,
+  faTruck,
+  faUser,
+  faXmark,
+} from "@fortawesome/free-solid-svg-icons";
 import { getCurrentUser } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
 
@@ -37,6 +58,25 @@ const terminalStatuses: OrderStatus[] = [
   "CANCELLED",
   "REJECTED",
   "REFUNDED",
+];
+
+const progressSteps = [
+  {
+    title: "Order Received",
+    description: "The customer order has been placed successfully.",
+  },
+  {
+    title: "Order Accepted",
+    description: "The assigned vendor items have been accepted.",
+  },
+  {
+    title: "In Progress",
+    description: "The vendor items are being prepared or shipped.",
+  },
+  {
+    title: "Completed",
+    description: "The assigned vendor items have reached the final stage.",
+  },
 ];
 
 const vendorOrderInclude = {
@@ -98,6 +138,8 @@ type OrderDeliveryFields = {
   deliveryZipCode: string | null;
 
   deliveryNote: string | null;
+  requestedDeliveryDate: Date | null;
+  requestedDeliveryTimePeriod: DeliveryTimePeriod | null;
 };
 
 type PageProps = {
@@ -254,7 +296,6 @@ async function updateVendorAssignedOrderStatus(formData: FormData) {
 
   const orderId = getCleanString(formData.get("orderId"));
   const requestedStatus = getCleanString(formData.get("status")) as OrderStatus;
-  const vendorNote = getCleanString(formData.get("vendorNote"));
 
   if (!orderId) {
     throw new Error("Order ID is required.");
@@ -281,7 +322,6 @@ async function updateVendorAssignedOrderStatus(formData: FormData) {
       },
       data: {
         status: requestedStatus,
-        vendorNote: vendorNote || null,
       },
     });
 
@@ -312,6 +352,9 @@ async function updateVendorAssignedOrderStatus(formData: FormData) {
   revalidatePath(`/vendor/orders/${orderId}`);
   revalidatePath("/admin/orders");
   revalidatePath(`/admin/orders/${orderId}`);
+  revalidatePath("/customer/orders");
+  revalidatePath(`/customer/orders/${orderId}`);
+  revalidatePath("/checkout/success");
   revalidatePath("/reports/orders");
   revalidatePath("/reports/sales");
   revalidatePath("/vendor/reports/orders");
@@ -379,108 +422,9 @@ async function updateVendorPaymentStatus(formData: FormData) {
   revalidatePath(`/vendor/orders/${orderId}`);
   revalidatePath("/admin/orders");
   revalidatePath(`/admin/orders/${orderId}`);
-  revalidatePath("/reports/orders");
-  revalidatePath("/reports/sales");
-  revalidatePath("/vendor/reports/orders");
-  revalidatePath("/vendor/reports/sales");
-}
-
-async function updateVendorOrderItemStatus(formData: FormData) {
-  "use server";
-
-  const vendor = await getApprovedVendorForCurrentUser();
-
-  const orderId = getCleanString(formData.get("orderId"));
-  const orderItemId = getCleanString(formData.get("orderItemId"));
-  const requestedStatus = getCleanString(formData.get("status")) as OrderStatus;
-  const vendorNote = getCleanString(formData.get("vendorNote"));
-
-  if (!orderId) {
-    throw new Error("Order ID is required.");
-  }
-
-  if (!orderItemId) {
-    throw new Error("Order item ID is required.");
-  }
-
-  const allowedStatuses = vendorStatusOptions.map((option) => option.value);
-
-  if (!allowedStatuses.includes(requestedStatus)) {
-    throw new Error("Invalid vendor order item status.");
-  }
-
-  const orderItem = await prisma.orderItem.findUnique({
-    where: {
-      id: orderItemId,
-    },
-    include: {
-      product: {
-        select: {
-          vendorId: true,
-        },
-      },
-      service: {
-        select: {
-          vendorId: true,
-        },
-      },
-    },
-  });
-
-  if (!orderItem) {
-    throw new Error("Order item was not found.");
-  }
-
-  if (orderItem.orderId !== orderId) {
-    throw new Error("This order item does not belong to the selected order.");
-  }
-
-  const belongsToVendor =
-    orderItem.product?.vendorId === vendor.id ||
-    orderItem.service?.vendorId === vendor.id;
-
-  if (!belongsToVendor) {
-    throw new Error("You can update only your own order items.");
-  }
-
-  await prisma.$transaction(async (tx) => {
-    await tx.orderItem.update({
-      where: {
-        id: orderItem.id,
-      },
-      data: {
-        status: requestedStatus,
-        vendorNote: vendorNote || null,
-      },
-    });
-
-    const allOrderItems = await tx.orderItem.findMany({
-      where: {
-        orderId,
-      },
-      select: {
-        status: true,
-      },
-    });
-
-    const parentOrderStatus = getParentOrderStatus(
-      allOrderItems.map((item) => item.status)
-    );
-
-    await tx.order.update({
-      where: {
-        id: orderId,
-      },
-      data: {
-        status: parentOrderStatus,
-      },
-    });
-  });
-
-  revalidatePath("/vendor/orders");
-  revalidatePath(`/vendor/orders/${orderId}`);
-  revalidatePath("/admin/orders");
-  revalidatePath(`/admin/orders/${orderId}`);
+  revalidatePath("/customer/orders");
+  revalidatePath(`/customer/orders/${orderId}`);
+  revalidatePath("/checkout/success");
   revalidatePath("/reports/orders");
   revalidatePath("/reports/sales");
   revalidatePath("/vendor/reports/orders");
@@ -494,12 +438,70 @@ function formatDate(date: Date) {
   }).format(date);
 }
 
+function formatDateOnly(date: Date | string | null | undefined) {
+  if (!date) {
+    return "Not selected";
+  }
+
+  const parsedDate = date instanceof Date ? date : new Date(date);
+
+  if (Number.isNaN(parsedDate.getTime())) {
+    return "Not selected";
+  }
+
+  return new Intl.DateTimeFormat("en-GB", {
+    day: "2-digit",
+    month: "short",
+    year: "numeric",
+    timeZone: "UTC",
+  }).format(parsedDate);
+}
+
+type DeliveryTimePeriodDetails = {
+  label: string;
+  timeRange: string;
+};
+
+const deliveryTimePeriodDetails: Record<
+  DeliveryTimePeriod,
+  DeliveryTimePeriodDetails
+> = {
+  MORNING: {
+    label: "Morning",
+    timeRange: "8:00 AM – 12:00 PM",
+  },
+  AFTERNOON: {
+    label: "Afternoon",
+    timeRange: "12:00 PM – 5:00 PM",
+  },
+  EVENING: {
+    label: "Evening",
+    timeRange: "5:00 PM – 9:00 PM",
+  },
+};
+
+function getDeliveryTimePeriodDetails(
+  value: DeliveryTimePeriod | string | null | undefined
+): DeliveryTimePeriodDetails | null {
+  const normalizedValue = String(value || "")
+    .trim()
+    .toUpperCase() as DeliveryTimePeriod;
+
+  return deliveryTimePeriodDetails[normalizedValue] || null;
+}
+
 function formatStatus(status: string) {
   return status.replaceAll("_", " ");
 }
 
 function formatAmount(currency: string, amount: unknown) {
-  return `${currency} ${Number(amount || 0).toFixed(2)}`;
+  const numericAmount = Number(amount || 0);
+
+  if (!Number.isFinite(numericAmount)) {
+    return `${currency} 0.00`;
+  }
+
+  return `${currency} ${numericAmount.toFixed(2)}`;
 }
 
 function getStatusClass(status: string) {
@@ -509,7 +511,7 @@ function getStatusClass(status: string) {
     status === "DELIVERED" ||
     status === "ACCEPTED"
   ) {
-    return "border-green-200 bg-green-50 text-green-700";
+    return "border-green-200 bg-green-50 text-green-700 dark:border-green-500/20 dark:bg-green-500/10 dark:text-green-400";
   }
 
   if (
@@ -517,7 +519,7 @@ function getStatusClass(status: string) {
     status === "PENDING" ||
     status === "SHIPPED"
   ) {
-    return "border-yellow-200 bg-yellow-50 text-yellow-700";
+    return "border-yellow-200 bg-yellow-50 text-yellow-700 dark:border-yellow-500/20 dark:bg-yellow-500/10 dark:text-yellow-400";
   }
 
   if (
@@ -526,10 +528,10 @@ function getStatusClass(status: string) {
     status === "REFUNDED" ||
     status === "REJECTED"
   ) {
-    return "border-red-200 bg-red-50 text-red-700";
+    return "border-red-200 bg-red-50 text-red-700 dark:border-red-500/20 dark:bg-red-500/10 dark:text-red-400";
   }
 
-  return "border-gray-200 bg-gray-50 text-gray-700";
+  return "border-gray-200 bg-gray-50 text-gray-700 dark:border-gray-700 dark:bg-gray-800 dark:text-gray-300";
 }
 
 function getDashboardPath(role: string) {
@@ -618,6 +620,159 @@ function getShortAddress(order: VendorOrder & OrderDeliveryFields) {
     .join(", ");
 }
 
+function getProgressStepIndex(status: string) {
+  if (status === "PENDING") {
+    return 0;
+  }
+
+  if (status === "ACCEPTED") {
+    return 1;
+  }
+
+  if (status === "PROCESSING" || status === "SHIPPED" || status === "DELIVERED") {
+    return 2;
+  }
+
+  if (
+    status === "COMPLETED" ||
+    status === "CANCELLED" ||
+    status === "REJECTED" ||
+    status === "REFUNDED"
+  ) {
+    return 3;
+  }
+
+  return 0;
+}
+
+function getProgressStepState(status: string, index: number) {
+  const currentIndex = getProgressStepIndex(status);
+  const isNegativeStatus =
+    status === "CANCELLED" || status === "REJECTED" || status === "REFUNDED";
+
+  if (isNegativeStatus) {
+    if (index < 3) {
+      return "completed";
+    }
+
+    return "failed";
+  }
+
+  if (index < currentIndex) {
+    return "completed";
+  }
+
+  if (index === currentIndex) {
+    return "active";
+  }
+
+  return "pending";
+}
+
+function getProgressCircleClass(state: string) {
+  if (state === "completed") {
+    return "border-green-600 bg-green-600 text-white";
+  }
+
+  if (state === "active") {
+    return "border-black bg-black text-white dark:border-white dark:bg-white dark:text-black";
+  }
+
+  if (state === "failed") {
+    return "border-red-600 bg-red-600 text-white";
+  }
+
+  return "border-gray-300 bg-white text-gray-400 dark:border-gray-700 dark:bg-gray-950 dark:text-gray-500";
+}
+
+function getProgressLineClass(state: string) {
+  if (state === "completed") {
+    return "bg-green-600";
+  }
+
+  return "bg-gray-200 dark:bg-gray-800";
+}
+
+function getFinalProgressTitle(status: string) {
+  if (status === "CANCELLED") {
+    return "Cancelled";
+  }
+
+  if (status === "REJECTED") {
+    return "Rejected";
+  }
+
+  if (status === "REFUNDED") {
+    return "Refunded";
+  }
+
+  if (status === "DELIVERED") {
+    return "Delivered";
+  }
+
+  return "Completed";
+}
+
+function getFinalProgressDescription(status: string) {
+  if (status === "CANCELLED") {
+    return "The assigned vendor items have been cancelled.";
+  }
+
+  if (status === "REJECTED") {
+    return "The assigned vendor items have been rejected.";
+  }
+
+  if (status === "REFUNDED") {
+    return "The assigned vendor items have been refunded.";
+  }
+
+  if (status === "DELIVERED") {
+    return "The assigned vendor items have been delivered.";
+  }
+
+  return "The assigned vendor items have been completed.";
+}
+
+function getStatusMessage(status: string) {
+  if (status === "PENDING") {
+    return "This order is waiting for vendor review.";
+  }
+
+  if (status === "ACCEPTED") {
+    return "This order has been accepted by the vendor.";
+  }
+
+  if (status === "PROCESSING") {
+    return "This order is currently being prepared.";
+  }
+
+  if (status === "SHIPPED") {
+    return "This order has been shipped.";
+  }
+
+  if (status === "DELIVERED") {
+    return "This order has been delivered.";
+  }
+
+  if (status === "COMPLETED") {
+    return "This order has been completed.";
+  }
+
+  if (status === "CANCELLED") {
+    return "This order has been cancelled.";
+  }
+
+  if (status === "REJECTED") {
+    return "This order has been rejected.";
+  }
+
+  if (status === "REFUNDED") {
+    return "This order has been refunded.";
+  }
+
+  return "This order status is being updated.";
+}
+
 export default async function VendorOrderDetailPage({ params }: PageProps) {
   const user = await getCurrentUser();
 
@@ -700,33 +855,132 @@ export default async function VendorOrderDetailPage({ params }: PageProps) {
 
   const deliveryAddress = getShortAddress(orderWithDelivery);
   const canUpdateStatus = vendor.status === "APPROVED";
+  const requestedDeliveryDateLabel = formatDateOnly(
+    orderWithDelivery.requestedDeliveryDate
+  );
+
+  const requestedDeliveryTimePeriodDetails =
+    getDeliveryTimePeriodDetails(
+      orderWithDelivery.requestedDeliveryTimePeriod
+    );
+
+  const requestedDeliveryTimePeriodLabel =
+    requestedDeliveryTimePeriodDetails?.label ||
+    (orderWithDelivery.requestedDeliveryDate
+      ? "Not selected"
+      : "Standard schedule");
+
+  const requestedDeliveryTimeRange =
+    requestedDeliveryTimePeriodDetails?.timeRange ||
+    (orderWithDelivery.requestedDeliveryDate
+      ? "Time period was not selected"
+      : "No preferred time period");
+
+  const requestedDeliveryScheduleLabel =
+    orderWithDelivery.requestedDeliveryDate
+      ? requestedDeliveryTimePeriodDetails
+        ? `${requestedDeliveryDateLabel} · ${requestedDeliveryTimePeriodDetails.label}`
+        : requestedDeliveryDateLabel
+      : "Standard schedule";
+
+  const requestedDeliveryScheduleHelper =
+    requestedDeliveryTimePeriodDetails?.timeRange ||
+    (orderWithDelivery.requestedDeliveryDate
+      ? "Customer selected a date without a time period"
+      : "Customer did not request a preferred delivery schedule");
+
+  const orderStatus = String(order.status);
+  const paymentStatus = String(order.paymentStatus);
+
+  const summaryCards = [
+    {
+      label: "Vendor Items Total",
+      value: formatAmount(order.currency, vendorSubtotal),
+      helper: `${vendorItems.length} item${vendorItems.length === 1 ? "" : "s"}`,
+      icon: faReceipt,
+    },
+    {
+      label: "Order Status",
+      value: formatStatus(orderStatus),
+      helper: getStatusMessage(orderStatus),
+      icon: faTruck,
+    },
+    {
+      label: "Payment Status",
+      value: formatStatus(paymentStatus),
+      helper: paymentMethod,
+      icon: faCreditCard,
+    },
+    {
+      label: "Preferred Delivery",
+      value: requestedDeliveryScheduleLabel,
+      helper: requestedDeliveryScheduleHelper,
+      icon: faCalendarDays,
+    },
+  ];
 
   return (
     <div className="space-y-6">
       <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
         <div>
+          <Link
+            href="/vendor/orders"
+            className="mb-4 inline-flex items-center gap-2 text-sm font-medium text-gray-500 hover:text-gray-900 dark:text-gray-400 dark:hover:text-white"
+          >
+            <FontAwesomeIcon icon={faArrowLeft} className="h-4 w-4" />
+            Back to Orders
+          </Link>
+
           <p className="text-sm font-medium uppercase tracking-wide text-gray-500 dark:text-gray-400">
             Vendor Order Details
           </p>
 
-          <h1 className="mt-2 font-heading text-2xl text-gray-900 dark:text-white">
+          <h1 className="mt-2 break-all font-heading text-2xl text-gray-900 dark:text-white">
             Order #{order.id}
           </h1>
 
-          <p className="mt-2 text-sm text-gray-500 dark:text-gray-400">
-            View customer order details, assigned vendor items, order status,
-            and payment status for {vendor.businessName}.
+          <p className="mt-2 max-w-3xl text-sm text-gray-500 dark:text-gray-400">
+            View customer details, assigned vendor items, order progress,
+            payment status, and delivery information for {vendor.businessName}.
           </p>
         </div>
 
-        <div className="flex flex-wrap gap-3">
-          <Link
-            href="/vendor/orders"
-            className="rounded-lg border border-gray-200 px-4 py-2.5 text-sm font-medium text-gray-700 hover:bg-gray-50 dark:border-gray-800 dark:text-gray-300 dark:hover:bg-white/[0.03]"
+        <span
+          className={`inline-flex w-fit rounded-full border px-4 py-2 text-xs font-semibold uppercase tracking-wide ${getStatusClass(
+            String(vendor.status)
+          )}`}
+        >
+          Vendor {formatStatus(String(vendor.status))}
+        </span>
+      </div>
+
+      <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
+        {summaryCards.map((card) => (
+          <div
+            key={card.label}
+            className="rounded-2xl border border-gray-200 bg-white p-5 shadow-sm dark:border-gray-800 dark:bg-white/[0.03]"
           >
-            Back to Orders
-          </Link>
-        </div>
+            <div className="flex items-start justify-between gap-4">
+              <div>
+                <p className="text-sm text-gray-500 dark:text-gray-400">
+                  {card.label}
+                </p>
+
+                <p className="mt-2 text-xl font-semibold text-gray-900 dark:text-white">
+                  {card.value}
+                </p>
+              </div>
+
+              <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-gray-100 text-gray-700 dark:bg-gray-900 dark:text-gray-300">
+                <FontAwesomeIcon icon={card.icon} className="h-5 w-5" />
+              </div>
+            </div>
+
+            <p className="mt-3 text-xs leading-5 text-gray-500 dark:text-gray-400">
+              {card.helper}
+            </p>
+          </div>
+        ))}
       </div>
 
       <div className="grid gap-6 xl:grid-cols-[1fr_360px]">
@@ -737,53 +991,87 @@ export default async function VendorOrderDetailPage({ params }: PageProps) {
                 <div className="flex flex-wrap gap-2">
                   <span
                     className={`inline-flex rounded-full border px-3 py-1 text-xs font-semibold uppercase tracking-wide ${getStatusClass(
-                      String(order.status)
+                      orderStatus
                     )}`}
                   >
-                    {formatStatus(String(order.status))}
+                    {formatStatus(orderStatus)}
                   </span>
 
                   <span
                     className={`inline-flex rounded-full border px-3 py-1 text-xs font-semibold uppercase tracking-wide ${getStatusClass(
-                      String(order.paymentStatus)
+                      paymentStatus
                     )}`}
                   >
-                    Payment {formatStatus(String(order.paymentStatus))}
+                    Payment {formatStatus(paymentStatus)}
                   </span>
                 </div>
 
                 <div className="mt-5 grid gap-4 text-sm md:grid-cols-2">
                   <div>
-                    <p className="text-gray-500 dark:text-gray-400">
+                    <p className="flex items-center gap-2 text-gray-500 dark:text-gray-400">
+                      <FontAwesomeIcon icon={faUser} className="h-4 w-4" />
                       Customer Name
                     </p>
+
                     <p className="mt-1 font-semibold text-gray-900 dark:text-white">
-                      {order.customer.name}
+                      {order.customer.name || "Customer"}
                     </p>
                   </div>
 
                   <div>
-                    <p className="text-gray-500 dark:text-gray-400">
+                    <p className="flex items-center gap-2 text-gray-500 dark:text-gray-400">
+                      <FontAwesomeIcon icon={faEnvelope} className="h-4 w-4" />
                       Customer Email
                     </p>
-                    <p className="mt-1 font-semibold text-gray-900 dark:text-white">
+
+                    <p className="mt-1 break-all font-semibold text-gray-900 dark:text-white">
                       {order.customer.email}
                     </p>
                   </div>
 
                   <div>
-                    <p className="text-gray-500 dark:text-gray-400">
+                    <p className="flex items-center gap-2 text-gray-500 dark:text-gray-400">
+                      <FontAwesomeIcon icon={faCalendarDays} className="h-4 w-4" />
                       Order Date
                     </p>
+
                     <p className="mt-1 font-semibold text-gray-900 dark:text-white">
                       {formatDate(order.createdAt)}
                     </p>
                   </div>
 
                   <div>
-                    <p className="text-gray-500 dark:text-gray-400">
+                    <p className="flex items-center gap-2 text-gray-500 dark:text-gray-400">
+                      <FontAwesomeIcon icon={faTruck} className="h-4 w-4" />
+                      Preferred Delivery Date
+                    </p>
+
+                    <p className="mt-1 font-semibold text-gray-900 dark:text-white">
+                      {requestedDeliveryDateLabel}
+                    </p>
+                  </div>
+
+                  <div>
+                    <p className="flex items-center gap-2 text-gray-500 dark:text-gray-400">
+                      <FontAwesomeIcon icon={faClock} className="h-4 w-4" />
+                      Preferred Delivery Period
+                    </p>
+
+                    <p className="mt-1 font-semibold text-gray-900 dark:text-white">
+                      {requestedDeliveryTimePeriodLabel}
+                    </p>
+
+                    <p className="mt-1 text-xs text-gray-500 dark:text-gray-400">
+                      {requestedDeliveryTimeRange}
+                    </p>
+                  </div>
+
+                  <div>
+                    <p className="flex items-center gap-2 text-gray-500 dark:text-gray-400">
+                      <FontAwesomeIcon icon={faCreditCard} className="h-4 w-4" />
                       Payment Method
                     </p>
+
                     <p className="mt-1 font-semibold text-gray-900 dark:text-white">
                       {paymentMethod}
                     </p>
@@ -810,13 +1098,72 @@ export default async function VendorOrderDetailPage({ params }: PageProps) {
           <section className="rounded-2xl border border-gray-200 bg-white p-5 shadow-sm dark:border-gray-800 dark:bg-white/[0.03]">
             <div className="mb-5">
               <h2 className="font-heading text-lg text-gray-900 dark:text-white">
+                Order Progress
+              </h2>
+
+              <p className="mt-1 text-sm text-gray-500 dark:text-gray-400">
+                This timeline shows the current fulfillment progress for the
+                vendor items assigned to your account.
+              </p>
+            </div>
+
+            <div className="space-y-6">
+              {progressSteps.map((step, index) => {
+                const state = getProgressStepState(orderStatus, index);
+                const isLast = index === progressSteps.length - 1;
+                const isFinal = index === progressSteps.length - 1;
+
+                return (
+                  <div key={step.title} className="relative flex gap-4">
+                    {!isLast ? (
+                      <div
+                        className={`absolute left-6 top-12 h-[calc(100%+8px)] w-[2px] ${getProgressLineClass(
+                          state
+                        )}`}
+                      />
+                    ) : null}
+
+                    <div
+                      className={`relative z-10 flex h-12 w-12 shrink-0 items-center justify-center rounded-full border-2 ${getProgressCircleClass(
+                        state
+                      )}`}
+                    >
+                      {state === "completed" ? (
+                        <FontAwesomeIcon icon={faCheck} className="h-4 w-4" />
+                      ) : state === "failed" ? (
+                        <FontAwesomeIcon icon={faXmark} className="h-4 w-4" />
+                      ) : (
+                        <span className="text-sm font-bold">{index + 1}</span>
+                      )}
+                    </div>
+
+                    <div className="pb-2">
+                      <h3 className="text-sm font-semibold text-gray-900 dark:text-white">
+                        {isFinal ? getFinalProgressTitle(orderStatus) : step.title}
+                      </h3>
+
+                      <p className="mt-1 text-sm leading-5 text-gray-500 dark:text-gray-400">
+                        {isFinal
+                          ? getFinalProgressDescription(orderStatus)
+                          : step.description}
+                      </p>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </section>
+
+          <section className="rounded-2xl border border-gray-200 bg-white p-5 shadow-sm dark:border-gray-800 dark:bg-white/[0.03]">
+            <div className="mb-5">
+              <h2 className="font-heading text-lg text-gray-900 dark:text-white">
                 Vendor Order Controls
               </h2>
 
               <p className="mt-1 text-sm text-gray-500 dark:text-gray-400">
-                Update the status of your assigned order items and payment
-                status. Assigned order status updates all items that belong to
-                your vendor account and recalculates the full order status.
+                Update the fulfillment status for all items assigned to your
+                vendor account. The main order status will be recalculated after
+                the update.
               </p>
             </div>
 
@@ -850,31 +1197,16 @@ export default async function VendorOrderDetailPage({ params }: PageProps) {
                     </option>
                   ))}
                 </select>
+
                 <p className="mt-3 text-xs leading-5 text-gray-500 dark:text-gray-400">
-                  Use this when payment is collected, failed, pending, or
-                  refunded. This updates the order payment status and the linked
-                  payment record.
+                  Use this to update the progress of the vendor items assigned
+                  to you in this order.
                 </p>
-
-                {/* <label
-                  htmlFor="vendor-assigned-order-note"
-                  className="mt-3 block text-xs font-semibold uppercase tracking-wide text-gray-600 dark:text-gray-400"
-                >
-                  Vendor Note
-                </label>
-
-                <input
-                  id="vendor-assigned-order-note"
-                  name="vendorNote"
-                  placeholder="Add an optional note for assigned items"
-                  disabled={!canUpdateStatus}
-                  className="mt-2 w-full rounded-xl border border-gray-200 bg-white px-3 py-2.5 text-sm text-gray-700 outline-none focus:border-brand-500 dark:border-gray-800 dark:bg-gray-950 dark:text-gray-300"
-                /> */}
 
                 <button
                   type="submit"
                   disabled={!canUpdateStatus}
-                  className="mt-3 w-full rounded-xl bg-gray-100 px-4 py-2.5 text-sm font-semibold text-gray-700 hover:bg-gray-200 disabled:cursor-not-allowed disabled:opacity-60"
+                  className="mt-3 w-full rounded-xl bg-gray-100 px-4 py-2.5 text-sm font-semibold text-gray-700 hover:bg-gray-200 disabled:cursor-not-allowed disabled:opacity-60 dark:bg-gray-800 dark:text-gray-300 dark:hover:bg-gray-700"
                 >
                   Update Assigned Order
                 </button>
@@ -919,7 +1251,7 @@ export default async function VendorOrderDetailPage({ params }: PageProps) {
                 <button
                   type="submit"
                   disabled={!canUpdateStatus}
-                  className="mt-3 w-full rounded-xl bg-gray-100 px-4 py-2.5 text-sm font-semibold text-gray-700 hover:bg-gray-200 disabled:cursor-not-allowed disabled:opacity-60"
+                  className="mt-3 w-full rounded-xl bg-gray-100 px-4 py-2.5 text-sm font-semibold text-gray-700 hover:bg-gray-200 disabled:cursor-not-allowed disabled:opacity-60 dark:bg-gray-800 dark:text-gray-300 dark:hover:bg-gray-700"
                 >
                   Update Payment Status
                 </button>
@@ -927,135 +1259,12 @@ export default async function VendorOrderDetailPage({ params }: PageProps) {
             </div>
 
             {!canUpdateStatus ? (
-              <p className="mt-4 text-xs text-red-600">
+              <p className="mt-4 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-xs text-red-700 dark:border-red-500/20 dark:bg-red-500/10 dark:text-red-400">
                 Your vendor account must be approved before you can update order
                 or payment status.
               </p>
             ) : null}
           </section>
-{/* 
-          <section className="rounded-2xl border border-gray-200 bg-white p-5 shadow-sm dark:border-gray-800 dark:bg-white/[0.03]">
-            <div className="mb-5">
-              <h2 className="font-heading text-lg text-gray-900 dark:text-white">
-                Vendor Item Controls
-              </h2>
-
-              <p className="mt-1 text-sm text-gray-500 dark:text-gray-400">
-                Update individual product or service item status assigned to
-                your vendor account.
-              </p>
-            </div>
-
-            <div className="space-y-4">
-              {vendorItems.map((item) => {
-                const orderItem = item as VendorOrderItemWithVariation;
-                const itemTitle = getItemTitle(orderItem);
-                const itemType = getItemType(orderItem);
-
-                return (
-                  <form
-                    key={`status-control-${orderItem.id}`}
-                    action={updateVendorOrderItemStatus}
-                    className="rounded-2xl border border-gray-200 bg-gray-50 p-4 dark:border-gray-800 dark:bg-gray-900"
-                  >
-                    <input type="hidden" name="orderId" value={order.id} />
-                    <input
-                      type="hidden"
-                      name="orderItemId"
-                      value={orderItem.id}
-                    />
-
-                    <div className="mb-4 flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
-                      <div>
-                        <div className="flex flex-wrap items-center gap-2">
-                          <span className="rounded-full bg-white px-3 py-1 text-[11px] font-semibold uppercase tracking-wide text-gray-600 dark:bg-gray-800 dark:text-gray-300">
-                            {itemType}
-                          </span>
-
-                          <span
-                            className={`rounded-full border px-3 py-1 text-[11px] font-semibold uppercase tracking-wide ${getStatusClass(
-                              String(orderItem.status)
-                            )}`}
-                          >
-                            {formatStatus(String(orderItem.status))}
-                          </span>
-                        </div>
-
-                        <p className="mt-2 text-sm font-semibold text-gray-900 dark:text-white">
-                          {itemTitle}
-                        </p>
-
-                        <p className="mt-1 text-xs text-gray-500 dark:text-gray-400">
-                          Item ID: {orderItem.id}
-                        </p>
-                      </div>
-
-                      <p className="text-sm font-semibold text-gray-900 dark:text-white">
-                        {formatAmount(
-                          orderItem.currency,
-                          Number(orderItem.price) * Number(orderItem.quantity)
-                        )}
-                      </p>
-                    </div>
-
-                    <div className="grid gap-3 md:grid-cols-[220px_1fr_auto] md:items-end">
-                      <div>
-                        <label
-                          htmlFor={`top-status-${orderItem.id}`}
-                          className="text-xs font-semibold uppercase tracking-wide text-gray-600 dark:text-gray-400"
-                        >
-                          Item Status
-                        </label>
-
-                        <select
-                          id={`top-status-${orderItem.id}`}
-                          name="status"
-                          defaultValue={String(orderItem.status)}
-                          disabled={!canUpdateStatus}
-                          className="mt-2 w-full rounded-xl border border-gray-200 bg-white px-3 py-2.5 text-sm text-gray-700 outline-none focus:border-brand-500 dark:border-gray-800 dark:bg-gray-950 dark:text-gray-300"
-                        >
-                          {vendorStatusOptions.map((option) => (
-                            <option
-                              key={`top-${orderItem.id}-${option.value}`}
-                              value={option.value}
-                            >
-                              {option.label}
-                            </option>
-                          ))}
-                        </select>
-                      </div>
-
-                      <div>
-                        <label
-                          htmlFor={`top-vendor-note-${orderItem.id}`}
-                          className="text-xs font-semibold uppercase tracking-wide text-gray-600 dark:text-gray-400"
-                        >
-                          Vendor Note
-                        </label>
-
-                        <input
-                          id={`top-vendor-note-${orderItem.id}`}
-                          name="vendorNote"
-                          defaultValue={orderItem.vendorNote || ""}
-                          placeholder="Add an optional note for this item"
-                          disabled={!canUpdateStatus}
-                          className="mt-2 w-full rounded-xl border border-gray-200 bg-white px-3 py-2.5 text-sm text-gray-700 outline-none focus:border-brand-500 dark:border-gray-800 dark:bg-gray-950 dark:text-gray-300"
-                        />
-                      </div>
-
-                      <button
-                        type="submit"
-                        disabled={!canUpdateStatus}
-                        className="rounded-xl bg-gray-100 px-4 py-2.5 text-sm font-semibold text-gray-700 hover:bg-gray-200 disabled:cursor-not-allowed disabled:opacity-60"
-                      >
-                        Update Item
-                      </button>
-                    </div>
-                  </form>
-                );
-              })}
-            </div>
-          </section> */}
 
           <section className="rounded-2xl border border-gray-200 bg-white p-5 shadow-sm dark:border-gray-800 dark:bg-white/[0.03]">
             <div className="mb-5">
@@ -1069,215 +1278,164 @@ export default async function VendorOrderDetailPage({ params }: PageProps) {
               </p>
             </div>
 
-            <div className="space-y-4">
-              {vendorItems.map((item) => {
-                const orderItem = item as VendorOrderItemWithVariation;
+            <div className="overflow-hidden rounded-2xl border border-gray-200 dark:border-gray-800">
+              <div className="overflow-x-auto">
+                <table className="w-full min-w-[920px] text-left">
+                  <thead className="bg-gray-50 dark:bg-gray-900">
+                    <tr>
+                      <th className="px-4 py-3 text-sm font-medium text-gray-500 dark:text-gray-400">
+                        Item
+                      </th>
 
-                const itemType = getItemType(orderItem);
-                const itemTitle = getItemTitle(orderItem);
-                const itemImage = getItemImage(orderItem);
-                const lineTotal =
-                  Number(orderItem.price) * Number(orderItem.quantity);
+                      <th className="px-4 py-3 text-sm font-medium text-gray-500 dark:text-gray-400">
+                        Variation
+                      </th>
 
-                const variantEntries = getVariantEntries(
-                  orderItem.variantOptions
-                );
+                      <th className="px-4 py-3 text-center text-sm font-medium text-gray-500 dark:text-gray-400">
+                        Quantity
+                      </th>
 
-                const hasVariationDetails =
-                  Boolean(orderItem.variantTitle) ||
-                  Boolean(orderItem.variantSku) ||
-                  variantEntries.length > 0;
+                      <th className="px-4 py-3 text-right text-sm font-medium text-gray-500 dark:text-gray-400">
+                        Unit Price
+                      </th>
 
-                return (
-                  <div
-                    key={orderItem.id}
-                    className="rounded-2xl border border-gray-200 bg-gray-50 p-4 dark:border-gray-800 dark:bg-gray-900"
-                  >
-                    <div className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
-                      <div className="flex min-w-0 flex-1 gap-4">
-                        <div className="h-20 w-20 shrink-0 overflow-hidden rounded-2xl border border-gray-200 bg-white dark:border-gray-800 dark:bg-gray-950">
-                          {itemImage ? (
-                            <img
-                              src={itemImage}
-                              alt={itemTitle}
-                              className="h-full w-full object-cover"
-                            />
-                          ) : (
-                            <div className="flex h-full w-full items-center justify-center text-xs font-medium text-gray-400">
-                              No Image
-                            </div>
-                          )}
-                        </div>
+                      <th className="px-4 py-3 text-right text-sm font-medium text-gray-500 dark:text-gray-400">
+                        Total
+                      </th>
+                    </tr>
+                  </thead>
 
-                        <div className="min-w-0 flex-1">
-                          <div className="flex flex-wrap items-center gap-2">
-                            <span className="rounded-full bg-white px-3 py-1 text-[11px] font-semibold uppercase tracking-wide text-gray-600 dark:bg-gray-800 dark:text-gray-300">
-                              {itemType}
-                            </span>
+                  <tbody className="divide-y divide-gray-100 dark:divide-gray-800">
+                    {vendorItems.map((item) => {
+                      const orderItem = item as VendorOrderItemWithVariation;
 
-                            <span
-                              className={`rounded-full border px-3 py-1 text-[11px] font-semibold uppercase tracking-wide ${getStatusClass(
-                                String(orderItem.status)
-                              )}`}
-                            >
-                              {formatStatus(String(orderItem.status))}
-                            </span>
+                      const itemType = getItemType(orderItem);
+                      const itemTitle = getItemTitle(orderItem);
+                      const itemImage = getItemImage(orderItem);
+                      const lineTotal =
+                        Number(orderItem.price) * Number(orderItem.quantity);
 
-                            {hasVariationDetails ? (
-                              <span className="rounded-full bg-black px-3 py-1 text-[11px] font-semibold uppercase tracking-wide text-white">
-                                Variation
-                              </span>
-                            ) : null}
-                          </div>
+                      const variantEntries = getVariantEntries(
+                        orderItem.variantOptions
+                      );
 
-                          <p className="mt-3 text-sm font-semibold text-gray-900 dark:text-white">
-                            {itemTitle}
-                          </p>
+                      const hasVariationDetails =
+                        Boolean(orderItem.variantTitle) ||
+                        Boolean(orderItem.variantSku) ||
+                        variantEntries.length > 0;
 
-                          <p className="mt-1 text-xs text-gray-500 dark:text-gray-400">
-                            Item ID: {orderItem.id}
-                          </p>
+                      return (
+                        <tr key={orderItem.id} className="align-top">
+                          <td className="px-4 py-4">
+                            <div className="flex min-w-0 gap-4">
+                              <div className="h-16 w-16 shrink-0 overflow-hidden rounded-2xl border border-gray-200 bg-gray-50 dark:border-gray-800 dark:bg-gray-900">
+                                {itemImage ? (
+                                  <img
+                                    src={itemImage}
+                                    alt={itemTitle}
+                                    className="h-full w-full object-cover"
+                                  />
+                                ) : (
+                                  <div className="flex h-full w-full items-center justify-center text-gray-400">
+                                    <FontAwesomeIcon
+                                      icon={faBagShopping}
+                                      className="h-5 w-5"
+                                    />
+                                  </div>
+                                )}
+                              </div>
 
-                          {orderItem.vendorNote ? (
-                            <p className="mt-2 rounded-xl bg-white px-3 py-2 text-xs text-gray-600 dark:bg-gray-950 dark:text-gray-300">
-                              Vendor Note: {orderItem.vendorNote}
-                            </p>
-                          ) : null}
+                              <div className="min-w-0">
+                                <div className="flex flex-wrap items-center gap-2">
+                                  <span className="rounded-full bg-gray-100 px-3 py-1 text-[11px] font-semibold uppercase tracking-wide text-gray-600 dark:bg-gray-800 dark:text-gray-300">
+                                    {itemType}
+                                  </span>
 
-                          {hasVariationDetails ? (
-                            <div className="mt-3 rounded-2xl border border-gray-200 bg-white p-3 dark:border-gray-800 dark:bg-gray-950">
-                              <div className="flex flex-wrap items-center gap-2">
-                                <p className="text-xs font-semibold uppercase tracking-wide text-gray-700 dark:text-gray-300">
-                                  Selected Variation
+                                  <span
+                                    className={`rounded-full border px-3 py-1 text-[11px] font-semibold uppercase tracking-wide ${getStatusClass(
+                                      String(orderItem.status)
+                                    )}`}
+                                  >
+                                    {formatStatus(String(orderItem.status))}
+                                  </span>
+                                </div>
+
+                                <p className="mt-2 text-sm font-semibold text-gray-900 dark:text-white">
+                                  {itemTitle}
                                 </p>
 
+                                <p className="mt-1 text-xs text-gray-500 dark:text-gray-400">
+                                  Item ID: {orderItem.id}
+                                </p>
+                              </div>
+                            </div>
+                          </td>
+
+                          <td className="px-4 py-4">
+                            {hasVariationDetails ? (
+                              <div className="space-y-2">
                                 {orderItem.variantTitle ? (
-                                  <span className="rounded-full bg-gray-100 px-3 py-1 text-[11px] font-medium text-gray-700 dark:bg-gray-800 dark:text-gray-300">
+                                  <span className="inline-flex rounded-full bg-black px-3 py-1 text-[11px] font-semibold uppercase tracking-wide text-white dark:bg-white dark:text-black">
                                     {orderItem.variantTitle}
                                   </span>
                                 ) : null}
+
+                                {variantEntries.length > 0 ? (
+                                  <div className="flex flex-wrap gap-2">
+                                    {variantEntries.map(([name, value]) => (
+                                      <span
+                                        key={`${orderItem.id}-${name}-${value}`}
+                                        className="rounded-full border border-gray-200 bg-gray-50 px-3 py-1 text-[11px] font-medium text-gray-700 dark:border-gray-700 dark:bg-gray-900 dark:text-gray-300"
+                                      >
+                                        {name}: {value}
+                                      </span>
+                                    ))}
+                                  </div>
+                                ) : null}
+
+                                {orderItem.variantSku ? (
+                                  <p className="text-[11px] text-gray-500 dark:text-gray-400">
+                                    SKU: {orderItem.variantSku}
+                                  </p>
+                                ) : null}
                               </div>
+                            ) : (
+                              <span className="text-sm text-gray-500 dark:text-gray-400">
+                                Standard
+                              </span>
+                            )}
+                          </td>
 
-                              {variantEntries.length > 0 ? (
-                                <div className="mt-2 flex flex-wrap gap-2">
-                                  {variantEntries.map(([name, value]) => (
-                                    <span
-                                      key={`${orderItem.id}-${name}-${value}`}
-                                      className="rounded-full border border-gray-200 bg-gray-50 px-3 py-1 text-[11px] font-medium text-gray-700 dark:border-gray-700 dark:bg-gray-900 dark:text-gray-300"
-                                    >
-                                      {name}: {value}
-                                    </span>
-                                  ))}
-                                </div>
-                              ) : null}
+                          <td className="px-4 py-4 text-center text-sm font-semibold text-gray-900 dark:text-white">
+                            {orderItem.quantity}
+                          </td>
 
-                              {orderItem.variantSku ? (
-                                <p className="mt-2 text-[11px] text-gray-500 dark:text-gray-400">
-                                  SKU: {orderItem.variantSku}
-                                </p>
-                              ) : null}
-                            </div>
-                          ) : null}
+                          <td className="px-4 py-4 text-right text-sm font-semibold text-gray-900 dark:text-white">
+                            {formatAmount(
+                              orderItem.currency,
+                              Number(orderItem.price)
+                            )}
+                          </td>
 
-                         
-                            <div className="mt-3 rounded-2xl border border-gray-200 bg-white p-3 dark:border-gray-800 dark:bg-gray-950">
-                                                  <div className="grid gap-3 md:grid-cols-[220px_1fr_auto] md:items-end">
-                      <div>
-                        <label
-                          htmlFor={`top-status-${orderItem.id}`}
-                          className="text-xs font-semibold uppercase tracking-wide text-gray-600 dark:text-gray-400"
-                        >
-                          Item Status
-                        </label>
-
-                        <select
-                          id={`top-status-${orderItem.id}`}
-                          name="status"
-                          defaultValue={String(orderItem.status)}
-                          disabled={!canUpdateStatus}
-                          className="mt-2 w-full rounded-xl border border-gray-200 bg-white px-3 py-2.5 text-sm text-gray-700 outline-none focus:border-brand-500 dark:border-gray-800 dark:bg-gray-950 dark:text-gray-300"
-                        >
-                          {vendorStatusOptions.map((option) => (
-                            <option
-                              key={`top-${orderItem.id}-${option.value}`}
-                              value={option.value}
-                            >
-                              {option.label}
-                            </option>
-                          ))}
-                        </select>
-                      </div>
-
-                      <div>
-                        <label
-                          htmlFor={`top-vendor-note-${orderItem.id}`}
-                          className="text-xs font-semibold uppercase tracking-wide text-gray-600 dark:text-gray-400"
-                        >
-                          Vendor Note
-                        </label>
-
-                        <input
-                          id={`top-vendor-note-${orderItem.id}`}
-                          name="vendorNote"
-                          defaultValue={orderItem.vendorNote || ""}
-                          placeholder="Add an optional note for this item"
-                          disabled={!canUpdateStatus}
-                          className="mt-2 w-full rounded-xl border border-gray-200 bg-white px-3 py-2.5 text-sm text-gray-700 outline-none focus:border-brand-500 dark:border-gray-800 dark:bg-gray-950 dark:text-gray-300"
-                        />
-                      </div>
-
-                      <button
-                        type="submit"
-                        disabled={!canUpdateStatus}
-                        className="rounded-xl bg-gray-100 px-4 py-2.5 text-sm font-semibold text-gray-700 hover:bg-gray-200 disabled:cursor-not-allowed disabled:opacity-60"
-                      >
-                        Update Item
-                      </button>
-                    </div>
-                            </div>
-                       
-
-
-                        </div>
-                      </div>
-
-                      <div className="rounded-2xl bg-white p-4 text-sm dark:bg-gray-950 lg:min-w-[190px] lg:text-right">
-                        <p className="text-gray-500 dark:text-gray-400">
-                          Quantity
-                        </p>
-
-                        <p className="mt-1 font-semibold text-gray-900 dark:text-white">
-                          {orderItem.quantity}
-                        </p>
-
-                        <p className="mt-3 text-gray-500 dark:text-gray-400">
-                          Unit Price
-                        </p>
-
-                        <p className="mt-1 font-semibold text-gray-900 dark:text-white">
-                          {formatAmount(
-                            orderItem.currency,
-                            Number(orderItem.price)
-                          )}
-                        </p>
-
-                        <p className="mt-3 text-gray-500 dark:text-gray-400">
-                          Total
-                        </p>
-
-                        <p className="mt-1 font-semibold text-gray-900 dark:text-white">
-                          {formatAmount(orderItem.currency, lineTotal)}
-                        </p>
-                      </div>
-                    </div>
-                  </div>
-                );
-              })}
+                          <td className="px-4 py-4 text-right text-sm font-bold text-gray-900 dark:text-white">
+                            {formatAmount(orderItem.currency, lineTotal)}
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
             </div>
           </section>
 
           <section className="rounded-2xl border border-gray-200 bg-white p-5 shadow-sm dark:border-gray-800 dark:bg-white/[0.03]">
-            <div className="mb-5">
+            <div className="mb-5 flex items-center gap-3">
+              <FontAwesomeIcon
+                icon={faLocationDot}
+                className="h-5 w-5 text-gray-700 dark:text-gray-300"
+              />
+
               <h2 className="font-heading text-lg text-gray-900 dark:text-white">
                 Delivery Information
               </h2>
@@ -1285,7 +1443,32 @@ export default async function VendorOrderDetailPage({ params }: PageProps) {
 
             <div className="grid gap-4 text-sm md:grid-cols-2">
               <div>
+                <p className="text-gray-500 dark:text-gray-400">
+                  Preferred Delivery Date
+                </p>
+
+                <p className="mt-1 font-semibold text-gray-900 dark:text-white">
+                  {requestedDeliveryDateLabel}
+                </p>
+              </div>
+
+              <div>
+                <p className="text-gray-500 dark:text-gray-400">
+                  Preferred Delivery Period
+                </p>
+
+                <p className="mt-1 font-semibold text-gray-900 dark:text-white">
+                  {requestedDeliveryTimePeriodLabel}
+                </p>
+
+                <p className="mt-1 text-xs text-gray-500 dark:text-gray-400">
+                  {requestedDeliveryTimeRange}
+                </p>
+              </div>
+
+              <div>
                 <p className="text-gray-500 dark:text-gray-400">Full Name</p>
+
                 <p className="mt-1 font-semibold text-gray-900 dark:text-white">
                   {orderWithDelivery.deliveryFullName || "Not added"}
                 </p>
@@ -1295,6 +1478,7 @@ export default async function VendorOrderDetailPage({ params }: PageProps) {
                 <p className="text-gray-500 dark:text-gray-400">
                   Phone Number
                 </p>
+
                 <p className="mt-1 font-semibold text-gray-900 dark:text-white">
                   {orderWithDelivery.deliveryPhone || "Not added"}
                 </p>
@@ -1304,13 +1488,15 @@ export default async function VendorOrderDetailPage({ params }: PageProps) {
                 <p className="text-gray-500 dark:text-gray-400">
                   Email Address
                 </p>
-                <p className="mt-1 font-semibold text-gray-900 dark:text-white">
+
+                <p className="mt-1 break-all font-semibold text-gray-900 dark:text-white">
                   {orderWithDelivery.deliveryEmail || "Not added"}
                 </p>
               </div>
 
               <div>
                 <p className="text-gray-500 dark:text-gray-400">City / Area</p>
+
                 <p className="mt-1 font-semibold text-gray-900 dark:text-white">
                   {[
                     orderWithDelivery.deliveryCity,
@@ -1322,15 +1508,37 @@ export default async function VendorOrderDetailPage({ params }: PageProps) {
               </div>
 
               <div className="md:col-span-2">
-                <p className="text-gray-500 dark:text-gray-400">Address</p>
+                <p className="text-gray-500 dark:text-gray-400">
+                  Complete Delivery Address
+                </p>
+
                 <p className="mt-1 font-semibold leading-6 text-gray-900 dark:text-white">
                   {deliveryAddress || "Not added"}
                 </p>
               </div>
 
+              {!orderWithDelivery.requestedDeliveryDate &&
+              !requestedDeliveryTimePeriodDetails ? (
+                <div className="md:col-span-2 rounded-2xl border border-blue-100 bg-blue-50 p-4 text-blue-700 dark:border-blue-500/20 dark:bg-blue-500/10 dark:text-blue-400">
+                  <div className="flex gap-3">
+                    <FontAwesomeIcon
+                      icon={faCircleInfo}
+                      className="mt-0.5 h-4 w-4 shrink-0"
+                    />
+
+                    <p className="text-xs leading-5">
+                      The customer did not request a preferred delivery schedule.
+                      Process this order according to the standard delivery
+                      timeline.
+                    </p>
+                  </div>
+                </div>
+              ) : null}
+
               {orderWithDelivery.deliveryNote ? (
-                <div className="md:col-span-2">
-                  <p className="text-gray-500 dark:text-gray-400">Order Note</p>
+                <div className="md:col-span-2 rounded-2xl bg-gray-50 p-4 dark:bg-gray-900">
+                  <p className="text-gray-500 dark:text-gray-400">Delivery Note</p>
+
                   <p className="mt-1 font-semibold leading-6 text-gray-900 dark:text-white">
                     {orderWithDelivery.deliveryNote}
                   </p>
@@ -1350,6 +1558,7 @@ export default async function VendorOrderDetailPage({ params }: PageProps) {
               <span className="text-gray-500 dark:text-gray-400">
                 Vendor Items Total
               </span>
+
               <span className="font-semibold text-gray-900 dark:text-white">
                 {formatAmount(order.currency, vendorSubtotal)}
               </span>
@@ -1359,6 +1568,7 @@ export default async function VendorOrderDetailPage({ params }: PageProps) {
               <span className="text-gray-500 dark:text-gray-400">
                 Full Order Subtotal
               </span>
+
               <span className="font-semibold text-gray-900 dark:text-white">
                 {formatAmount(order.currency, Number(order.subtotal))}
               </span>
@@ -1368,6 +1578,7 @@ export default async function VendorOrderDetailPage({ params }: PageProps) {
               <span className="text-gray-500 dark:text-gray-400">
                 Shipping / Delivery
               </span>
+
               <span className="font-semibold text-gray-900 dark:text-white">
                 {formatAmount(order.currency, Number(order.shipping))}
               </span>
@@ -1375,6 +1586,7 @@ export default async function VendorOrderDetailPage({ params }: PageProps) {
 
             <div className="flex justify-between gap-4">
               <span className="text-gray-500 dark:text-gray-400">Tax</span>
+
               <span className="font-semibold text-gray-900 dark:text-white">
                 {formatAmount(order.currency, Number(order.tax))}
               </span>
@@ -1385,6 +1597,7 @@ export default async function VendorOrderDetailPage({ params }: PageProps) {
                 <span className="text-gray-500 dark:text-gray-400">
                   Full Order Total
                 </span>
+
                 <span className="text-lg font-bold text-gray-900 dark:text-white">
                   {formatAmount(order.currency, Number(order.total))}
                 </span>
@@ -1395,6 +1608,7 @@ export default async function VendorOrderDetailPage({ params }: PageProps) {
               <p className="text-gray-500 dark:text-gray-400">
                 Payment Method
               </p>
+
               <p className="mt-1 font-semibold text-gray-900 dark:text-white">
                 {paymentMethod}
               </p>
@@ -1404,16 +1618,46 @@ export default async function VendorOrderDetailPage({ params }: PageProps) {
               <p className="text-gray-500 dark:text-gray-400">
                 Payment Status
               </p>
+
               <p className="mt-1 font-semibold text-gray-900 dark:text-white">
-                {formatStatus(String(order.paymentStatus))}
+                {formatStatus(paymentStatus)}
               </p>
             </div>
 
             <div className="rounded-2xl bg-gray-50 p-4 dark:bg-gray-900">
               <p className="text-gray-500 dark:text-gray-400">Order Status</p>
+
               <p className="mt-1 font-semibold text-gray-900 dark:text-white">
-                {formatStatus(String(order.status))}
+                {formatStatus(orderStatus)}
               </p>
+            </div>
+
+            <div className="rounded-2xl bg-gray-50 p-4 dark:bg-gray-900">
+              <p className="text-gray-500 dark:text-gray-400">
+                Preferred Delivery Schedule
+              </p>
+
+              <p className="mt-1 font-semibold text-gray-900 dark:text-white">
+                {requestedDeliveryScheduleLabel}
+              </p>
+
+              <p className="mt-1 text-xs leading-5 text-gray-500 dark:text-gray-400">
+                {requestedDeliveryScheduleHelper}
+              </p>
+            </div>
+
+            <div className="rounded-2xl border border-blue-100 bg-blue-50 p-4 text-blue-700 dark:border-blue-500/20 dark:bg-blue-500/10 dark:text-blue-400">
+              <div className="flex gap-3">
+                <FontAwesomeIcon
+                  icon={faCircleInfo}
+                  className="mt-0.5 h-4 w-4 shrink-0"
+                />
+
+                <p className="text-xs leading-5">
+                  Vendor updates apply only to the products or services assigned
+                  to your vendor account.
+                </p>
+              </div>
             </div>
           </div>
         </aside>

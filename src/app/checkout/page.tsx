@@ -2,10 +2,13 @@ import Link from "next/link";
 import { redirect } from "next/navigation";
 import { getCurrentUser } from "../../lib/auth";
 import { getCustomerCart } from "../../lib/cart";
+import { prisma } from "../../lib/prisma";
 import PlaceOrderButton from "../../components/checkout/PlaceOrderButton";
+import RequestedDeliveryDatePicker from "../../components/checkout/RequestedDeliveryDatePicker";
 import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
 import {
   faBagShopping,
+  faCalendarDays,
   faCreditCard,
   faLocationDot,
   faMapPin,
@@ -52,6 +55,31 @@ type RestaurantReservationCheckout = {
   menuItemNames: string;
   menuItemQuantity: string;
   menuItemTotalPrice: string;
+};
+
+type ServiceBookingRequest = {
+  checkoutType: "service-booking";
+  serviceId: string;
+  slotId: string;
+  customerNote: string;
+  returnPath: string;
+};
+
+type ServiceBookingCheckout = {
+  checkoutType: "service-booking";
+  serviceId: string;
+  serviceSlug: string;
+  serviceTitle: string;
+  serviceImage: string;
+  slotId: string;
+  appointmentDate: Date;
+  startTime: string;
+  endTime: string;
+  durationMinutes: number | null;
+  amount: number;
+  currency: string;
+  customerNote: string;
+  returnPath: string;
 };
 
 function getDashboardPath(role: string) {
@@ -138,6 +166,175 @@ function formatReservationDate(value: string) {
     month: "short",
     year: "numeric",
   }).format(date);
+}
+
+function formatAppointmentDate(value: Date) {
+  return new Intl.DateTimeFormat("en-IN", {
+    weekday: "short",
+    day: "2-digit",
+    month: "short",
+    year: "numeric",
+  }).format(value);
+}
+
+function formatDuration(minutes: number | null) {
+  if (!minutes || minutes <= 0) {
+    return "Flexible duration";
+  }
+
+  if (minutes < 60) {
+    return `${minutes} ${minutes === 1 ? "minute" : "minutes"}`;
+  }
+
+  const hours = Math.floor(minutes / 60);
+  const remainingMinutes = minutes % 60;
+
+  if (remainingMinutes === 0) {
+    return `${hours} ${hours === 1 ? "hour" : "hours"}`;
+  }
+
+  return `${hours} ${hours === 1 ? "hour" : "hours"} ${remainingMinutes} ${
+    remainingMinutes === 1 ? "minute" : "minutes"
+  }`;
+}
+
+function getTodayDateOnly() {
+  const today = new Date();
+  today.setUTCHours(0, 0, 0, 0);
+  return today;
+}
+
+function getSafePublicReturnPath(value: string) {
+  if (!value.startsWith("/") || value.startsWith("//")) {
+    return "/products";
+  }
+
+  if (
+    value.startsWith("/admin") ||
+    value.startsWith("/vendor") ||
+    value.startsWith("/customer") ||
+    value.startsWith("/checkout")
+  ) {
+    return "/products";
+  }
+
+  return value;
+}
+
+function getMinimumDeliveryDateValue(leadTimeHours: number) {
+  const minimumDeliveryDate = new Date();
+
+  minimumDeliveryDate.setHours(
+    minimumDeliveryDate.getHours() + leadTimeHours
+  );
+
+  const year = minimumDeliveryDate.getFullYear();
+  const month = String(minimumDeliveryDate.getMonth() + 1).padStart(2, "0");
+  const day = String(minimumDeliveryDate.getDate()).padStart(2, "0");
+
+  return `${year}-${month}-${day}`;
+}
+
+function getDeliveryLeadTimeLabel(leadTimeHours: number) {
+  if (leadTimeHours === 1) {
+    return "1 hour";
+  }
+
+  if (leadTimeHours < 24) {
+    return `${leadTimeHours} hours`;
+  }
+
+  const days = leadTimeHours / 24;
+
+  if (Number.isInteger(days)) {
+    return days === 1 ? "24 hours" : `${days} days`;
+  }
+
+  return `${leadTimeHours} hours`;
+}
+
+const defaultProductDeliveryPreparationHoursKey =
+  "defaultProductDeliveryPreparationHours";
+
+const fallbackProductDeliveryPreparationHours = 24;
+const maximumProductDeliveryPreparationHours = 720;
+
+function normalizeDeliveryPreparationHours(
+  value: unknown,
+  fallback = fallbackProductDeliveryPreparationHours
+) {
+  const parsedValue = Number(value);
+
+  if (!Number.isFinite(parsedValue) || parsedValue <= 0) {
+    return fallback;
+  }
+
+  return Math.min(
+    Math.floor(parsedValue),
+    maximumProductDeliveryPreparationHours
+  );
+}
+
+async function getAdminDefaultDeliveryPreparationHours() {
+  const setting = await prisma.setting.findUnique({
+    where: {
+      key: defaultProductDeliveryPreparationHoursKey,
+    },
+    select: {
+      value: true,
+    },
+  });
+
+  return normalizeDeliveryPreparationHours(setting?.value);
+}
+
+async function getCheckoutDeliveryPreparationHours(customerId: string) {
+  const adminDefaultPreparationHours =
+    await getAdminDefaultDeliveryPreparationHours();
+
+  const cartItems = await prisma.cartItem.findMany({
+    where: {
+      cart: {
+        customerId,
+      },
+    },
+    select: {
+      product: {
+        select: {
+          vendor: {
+            select: {
+              deliveryPreparationHours: true,
+            },
+          },
+        },
+      },
+      service: {
+        select: {
+          vendor: {
+            select: {
+              deliveryPreparationHours: true,
+            },
+          },
+        },
+      },
+    },
+  });
+
+  const itemPreparationHours = cartItems.map((item) => {
+    const productVendorPreparationHours =
+      item.product?.vendor?.deliveryPreparationHours;
+    const serviceVendorPreparationHours =
+      item.service?.vendor?.deliveryPreparationHours;
+
+    return normalizeDeliveryPreparationHours(
+      productVendorPreparationHours ??
+        serviceVendorPreparationHours ??
+        adminDefaultPreparationHours,
+      adminDefaultPreparationHours
+    );
+  });
+
+  return Math.max(adminDefaultPreparationHours, ...itemPreparationHours);
 }
 
 function getVariantEntries(options?: Record<string, string>) {
@@ -304,13 +501,111 @@ function getRestaurantReservationCheckout(
   };
 }
 
+function getServiceBookingRequest(
+  searchParams: Record<string, string | string[] | undefined>
+): ServiceBookingRequest | null {
+  const checkoutType = getSearchParam(searchParams, "checkoutType");
+
+  if (checkoutType !== "service-booking") {
+    return null;
+  }
+
+  return {
+    checkoutType: "service-booking",
+    serviceId: getSearchParam(searchParams, "serviceId"),
+    slotId: getSearchParam(searchParams, "slotId"),
+    customerNote: getSearchParam(searchParams, "customerNote"),
+    returnPath: getSafePublicReturnPath(
+      getSearchParam(searchParams, "returnPath")
+    ),
+  };
+}
+
+async function getServiceBookingCheckout(
+  request: ServiceBookingRequest
+): Promise<ServiceBookingCheckout | null> {
+  if (!request.serviceId || !request.slotId) {
+    return null;
+  }
+
+  const slot = await prisma.appointmentSlot.findFirst({
+    where: {
+      id: request.slotId,
+      serviceId: request.serviceId,
+      isActive: true,
+      date: {
+        gte: getTodayDateOnly(),
+      },
+    },
+    select: {
+      id: true,
+      date: true,
+      startTime: true,
+      endTime: true,
+      durationMinutes: true,
+      capacity: true,
+      bookedCount: true,
+      service: {
+        select: {
+          id: true,
+          title: true,
+          slug: true,
+          price: true,
+          currency: true,
+          duration: true,
+          images: true,
+          status: true,
+        },
+      },
+    },
+  });
+
+  if (
+    !slot ||
+    slot.bookedCount >= slot.capacity ||
+    String(slot.service.status) !== "ACTIVE"
+  ) {
+    return null;
+  }
+
+  return {
+    checkoutType: "service-booking",
+    serviceId: slot.service.id,
+    serviceSlug: slot.service.slug,
+    serviceTitle: slot.service.title,
+    serviceImage: slot.service.images?.[0] || "",
+    slotId: slot.id,
+    appointmentDate: slot.date,
+    startTime: slot.startTime,
+    endTime: slot.endTime,
+    durationMinutes:
+      slot.durationMinutes ?? slot.service.duration ?? null,
+    amount: Number(slot.service.price),
+    currency: slot.service.currency || "AED",
+    customerNote: request.customerNote,
+    returnPath: request.returnPath,
+  };
+}
+
 export default async function CheckoutPage({ searchParams }: CheckoutPageProps) {
   const resolvedSearchParams = searchParams ? await searchParams : {};
+  const paymentNotice =
+    getSearchParam(
+      resolvedSearchParams,
+      "payment"
+    );
+
   const restaurantReservationCheckout =
     getRestaurantReservationCheckout(resolvedSearchParams);
+  const serviceBookingRequest =
+    getServiceBookingRequest(resolvedSearchParams);
+
   const isRestaurantReservationCheckout = Boolean(
     restaurantReservationCheckout
   );
+  const isServiceBookingCheckout = Boolean(serviceBookingRequest);
+  const isDirectCheckout =
+    isRestaurantReservationCheckout || isServiceBookingCheckout;
 
   const queryString = buildQueryString(resolvedSearchParams);
   const redirectPath = queryString ? `/checkout?${queryString}` : "/checkout";
@@ -332,11 +627,19 @@ export default async function CheckoutPage({ searchParams }: CheckoutPageProps) 
     redirect("/restaurants");
   }
 
-  const cart = isRestaurantReservationCheckout
+  const serviceBookingCheckout = serviceBookingRequest
+    ? await getServiceBookingCheckout(serviceBookingRequest)
+    : null;
+
+  if (isServiceBookingCheckout && !serviceBookingCheckout) {
+    redirect(serviceBookingRequest?.returnPath || "/products");
+  }
+
+  const cart = isDirectCheckout
     ? null
     : await getCustomerCart(user.id);
 
-  if (!isRestaurantReservationCheckout) {
+  if (!isDirectCheckout) {
     if (!cart || cart.items.length === 0) {
       redirect("/cart");
     }
@@ -351,13 +654,23 @@ export default async function CheckoutPage({ searchParams }: CheckoutPageProps) 
 
   const subtotal = isRestaurantReservationCheckout
     ? restaurantReservationCheckout?.amount || 0
-    : cart?.subtotal || 0;
+    : isServiceBookingCheckout
+      ? serviceBookingCheckout?.amount || 0
+      : cart?.subtotal || 0;
 
   const currency = isRestaurantReservationCheckout
     ? restaurantReservationCheckout?.currency || "AED"
-    : cart?.currency || "AED";
+    : isServiceBookingCheckout
+      ? serviceBookingCheckout?.currency || "AED"
+      : cart?.currency || "AED";
 
   const total = subtotal + shipping + tax;
+  const deliveryLeadTimeHours = isDirectCheckout
+    ? fallbackProductDeliveryPreparationHours
+    : await getCheckoutDeliveryPreparationHours(user.id);
+  const minimumDeliveryDateValue =
+    getMinimumDeliveryDateValue(deliveryLeadTimeHours);
+  const deliveryLeadTimeLabel = getDeliveryLeadTimeLabel(deliveryLeadTimeHours);
 
   return (
     <main className="min-h-screen bg-white text-black">
@@ -370,27 +683,46 @@ export default async function CheckoutPage({ searchParams }: CheckoutPageProps) 
           <h1 className="mt-2 font-heading text-4xl uppercase tracking-wide">
             {isRestaurantReservationCheckout
               ? "Complete Your Reservation"
-              : "Complete Your Order"}
+              : isServiceBookingCheckout
+                ? "Complete Your Appointment"
+                : "Complete Your Order"}
           </h1>
 
           <p className="mt-3 text-sm text-gray-500">
             Welcome, {user.name}.{" "}
             {isRestaurantReservationCheckout
               ? "Please review your restaurant reservation and selected menu items before confirming."
-              : "Please review your selected products and services before placing your order."}
+              : isServiceBookingCheckout
+                ? "Please review the selected service, appointment schedule, and contact information before confirming."
+                : "Please review your selected products and services before placing your order."}
           </p>
         </div>
+
+        {paymentNotice === "cancelled" ? (
+          <div className="mb-8 rounded-2xl border border-yellow-200 bg-yellow-50 px-5 py-4 text-sm text-yellow-800">
+            {isRestaurantReservationCheckout
+              ? "Online restaurant checkout was closed before payment was completed. No restaurant reservation was created and no table was reserved."
+              : isServiceBookingCheckout
+                ? "Online appointment checkout was closed before payment was completed. No appointment was created and no slot capacity was consumed."
+                : "Online checkout was closed before payment was completed. Your cart has not been cleared, and no paid order was created."}
+          </div>
+        ) : null}
 
         <div className="grid grid-cols-1 gap-10 lg:grid-cols-[1fr_420px]">
           <div className="space-y-6">
             <div className="rounded-[28px] border border-gray-200 p-6">
               <div className="mb-5 flex items-center gap-3">
-                <FontAwesomeIcon icon={faLocationDot} className="h-5 w-5" />
+                <FontAwesomeIcon
+                  icon={isServiceBookingCheckout ? faCalendarDays : faLocationDot}
+                  className="h-5 w-5"
+                />
 
                 <h2 className="font-heading text-2xl uppercase">
                   {isRestaurantReservationCheckout
                     ? "Reservation Contact Details"
-                    : "Delivery Details"}
+                    : isServiceBookingCheckout
+                      ? "Appointment Contact Details"
+                      : "Delivery Details"}
                 </h2>
               </div>
 
@@ -510,6 +842,31 @@ export default async function CheckoutPage({ searchParams }: CheckoutPageProps) 
                   </>
                 ) : null}
 
+                {serviceBookingCheckout ? (
+                  <>
+                    <input
+                      type="hidden"
+                      name="checkoutType"
+                      value={serviceBookingCheckout.checkoutType}
+                    />
+                    <input
+                      type="hidden"
+                      name="serviceId"
+                      value={serviceBookingCheckout.serviceId}
+                    />
+                    <input
+                      type="hidden"
+                      name="slotId"
+                      value={serviceBookingCheckout.slotId}
+                    />
+                    <input
+                      type="hidden"
+                      name="returnPath"
+                      value={serviceBookingCheckout.returnPath}
+                    />
+                  </>
+                ) : null}
+
                 <div>
                   <h3 className="mb-4 text-sm font-semibold uppercase tracking-wide text-gray-500">
                     Customer Information
@@ -588,12 +945,53 @@ export default async function CheckoutPage({ searchParams }: CheckoutPageProps) 
                       className="min-h-[100px] w-full rounded-2xl border border-gray-200 px-5 py-4 text-sm outline-none focus:border-black"
                     />
                   </div>
+                ) : isServiceBookingCheckout ? (
+                  <div>
+                    <h3 className="mb-4 flex items-center gap-2 text-sm font-semibold uppercase tracking-wide text-gray-500">
+                      <FontAwesomeIcon
+                        icon={faCalendarDays}
+                        className="h-4 w-4"
+                      />
+                      Appointment Note
+                    </h3>
+
+                    <textarea
+                      id="customerNote"
+                      name="customerNote"
+                      defaultValue={serviceBookingCheckout?.customerNote || ""}
+                      maxLength={1000}
+                      placeholder="Add any special request or instruction for the service provider."
+                      className="min-h-[100px] w-full rounded-2xl border border-gray-200 px-5 py-4 text-sm outline-none focus:border-black"
+                    />
+                  </div>
                 ) : (
                   <div>
                     <h3 className="mb-4 flex items-center gap-2 text-sm font-semibold uppercase tracking-wide text-gray-500">
                       <FontAwesomeIcon icon={faMapPin} className="h-4 w-4" />
                       Delivery Address
                     </h3>
+
+                    <div className="mb-6 rounded-2xl border border-gray-200 bg-gray-50 p-5">
+                      <div className="mb-4 flex items-center gap-2">
+                        <FontAwesomeIcon
+                          icon={faCalendarDays}
+                          className="h-4 w-4 text-gray-500"
+                        />
+
+                        <h4 className="text-sm font-semibold uppercase tracking-wide text-gray-600">
+                          Preferred Delivery Date
+                        </h4>
+                      </div>
+
+                      <RequestedDeliveryDatePicker
+                        minimumDeliveryDate={minimumDeliveryDateValue}
+                        deliveryLeadTimeHours={deliveryLeadTimeHours}
+                        deliveryLeadTimeLabel={deliveryLeadTimeLabel}
+                        earliestDeliveryLabel={formatReservationDate(
+                          minimumDeliveryDateValue
+                        )}
+                      />
+                    </div>
 
                     <div className="grid grid-cols-1 gap-5 md:grid-cols-2">
                       <div className="md:col-span-2">
@@ -800,30 +1198,98 @@ export default async function CheckoutPage({ searchParams }: CheckoutPageProps) 
                 </h2>
               </div>
 
-              <div className="rounded-2xl border border-black bg-gray-50 p-5">
-                <div className="flex items-start justify-between gap-4">
-                  <div>
-                    <p className="text-sm font-semibold text-black">
-                      Cash on Delivery
-                    </p>
+              {isServiceBookingCheckout ? (
+                <div className="rounded-2xl border border-black bg-gray-50 p-5">
+                  <div className="flex items-start justify-between gap-4">
+                    <div>
+                      <p className="text-sm font-semibold text-black">
+                        Online Card Payment
+                      </p>
 
-                    <p className="mt-1 text-sm leading-6 text-gray-600">
-                      {isRestaurantReservationCheckout
-                        ? "Cash payment is currently enabled for restaurant reservations. Payment status will remain pending until the customer completes payment at the restaurant."
-                        : "Cash on Delivery is currently enabled. After the order is placed, the payment status will remain pending until the customer completes the payment at the time of delivery."}
-                    </p>
+                      <p className="mt-1 text-sm leading-6 text-gray-600">
+                        Service appointments require secure online payment through Stripe Sandbox. Your appointment will be created only after Stripe verifies the payment successfully.
+                      </p>
+                    </div>
+
+                    <input
+                      form="checkout-delivery-form"
+                      type="radio"
+                      name="paymentMethod"
+                      value="CARD"
+                      checked
+                      readOnly
+                      className="mt-1"
+                    />
                   </div>
-
-                  <input
-                    type="radio"
-                    name="paymentMethod"
-                    value="CASH_ON_DELIVERY"
-                    checked
-                    readOnly
-                    className="mt-1"
-                  />
                 </div>
-              </div>
+              ) : isRestaurantReservationCheckout ? (
+                <div className="rounded-2xl border border-black bg-gray-50 p-5">
+                  <div className="flex items-start justify-between gap-4">
+                    <div>
+                      <p className="text-sm font-semibold text-black">
+                        Online Card Payment
+                      </p>
+
+                      <p className="mt-1 text-sm leading-6 text-gray-600">
+                        Restaurant reservations require secure online payment through Stripe Sandbox. Your reservation will be created only after Stripe verifies the payment successfully.
+                      </p>
+                    </div>
+
+                    <input
+                      form="checkout-delivery-form"
+                      type="radio"
+                      name="paymentMethod"
+                      value="CARD"
+                      checked
+                      readOnly
+                      className="mt-1"
+                    />
+                  </div>
+                </div>
+              ) : (
+                <div className="space-y-3">
+                  <label className="flex cursor-pointer items-start justify-between gap-4 rounded-2xl border border-gray-200 bg-gray-50 p-5">
+                    <div>
+                      <p className="text-sm font-semibold text-black">
+                        Cash on Delivery
+                      </p>
+
+                      <p className="mt-1 text-sm leading-6 text-gray-600">
+                        Place the order now and pay when the products are delivered. Payment will remain pending until collection.
+                      </p>
+                    </div>
+
+                    <input
+                      form="checkout-delivery-form"
+                      type="radio"
+                      name="paymentMethod"
+                      value="CASH_ON_DELIVERY"
+                      defaultChecked
+                      className="mt-1"
+                    />
+                  </label>
+
+                  <label className="flex cursor-pointer items-start justify-between gap-4 rounded-2xl border border-gray-200 bg-gray-50 p-5">
+                    <div>
+                      <p className="text-sm font-semibold text-black">
+                        Online Card Payment
+                      </p>
+
+                      <p className="mt-1 text-sm leading-6 text-gray-600">
+                        Pay securely through Stripe Sandbox. Your order will be finalized only after Stripe verifies the payment successfully.
+                      </p>
+                    </div>
+
+                    <input
+                      form="checkout-delivery-form"
+                      type="radio"
+                      name="paymentMethod"
+                      value="CARD"
+                      className="mt-1"
+                    />
+                  </label>
+                </div>
+              )}
             </div>
           </div>
 
@@ -834,7 +1300,9 @@ export default async function CheckoutPage({ searchParams }: CheckoutPageProps) 
               <h2 className="font-heading text-2xl uppercase">
                 {isRestaurantReservationCheckout
                   ? "Reservation Summary"
-                  : "Order Summary"}
+                  : isServiceBookingCheckout
+                    ? "Appointment Summary"
+                    : "Order Summary"}
               </h2>
             </div>
 
@@ -937,6 +1405,82 @@ export default async function CheckoutPage({ searchParams }: CheckoutPageProps) 
                     )}
                   </div>
                 </div>
+              </div>
+            ) : serviceBookingCheckout ? (
+              <div className="space-y-5">
+                <div className="rounded-2xl border border-gray-100 bg-gray-50 p-4">
+                  <div className="mb-2 flex items-center gap-2">
+                    <FontAwesomeIcon
+                      icon={faCalendarDays}
+                      className="h-4 w-4"
+                    />
+                    <p className="text-sm font-semibold uppercase tracking-wide">
+                      Service Appointment
+                    </p>
+                  </div>
+
+                  <div className="flex items-start gap-4">
+                    {serviceBookingCheckout.serviceImage ? (
+                      <div className="h-20 w-20 shrink-0 overflow-hidden rounded-2xl border border-gray-200 bg-white">
+                        <img
+                          src={serviceBookingCheckout.serviceImage}
+                          alt={serviceBookingCheckout.serviceTitle}
+                          className="h-full w-full object-cover"
+                        />
+                      </div>
+                    ) : null}
+
+                    <div className="min-w-0">
+                      <p className="font-heading text-xl uppercase">
+                        {serviceBookingCheckout.serviceTitle}
+                      </p>
+
+                      <p className="mt-2 text-sm text-gray-500">
+                        {formatDuration(
+                          serviceBookingCheckout.durationMinutes
+                        )}
+                      </p>
+                    </div>
+                  </div>
+
+                  <div className="mt-5 space-y-3 text-sm text-gray-600">
+                    <div className="flex justify-between gap-4">
+                      <span>Date</span>
+                      <span className="text-right font-medium text-black">
+                        {formatAppointmentDate(
+                          serviceBookingCheckout.appointmentDate
+                        )}
+                      </span>
+                    </div>
+
+                    <div className="flex justify-between gap-4">
+                      <span>Time</span>
+                      <span className="text-right font-medium text-black">
+                        {serviceBookingCheckout.startTime} -{" "}
+                        {serviceBookingCheckout.endTime}
+                      </span>
+                    </div>
+
+                    <div className="flex justify-between gap-4">
+                      <span>Service Amount</span>
+                      <span className="text-right font-medium text-black">
+                        {serviceBookingCheckout.currency}{" "}
+                        {formatAmount(serviceBookingCheckout.amount)}
+                      </span>
+                    </div>
+                  </div>
+                </div>
+
+                {serviceBookingCheckout.customerNote ? (
+                  <div className="rounded-2xl border border-gray-100 p-4">
+                    <p className="text-xs font-semibold uppercase tracking-wide text-gray-500">
+                      Appointment Note
+                    </p>
+                    <p className="mt-2 text-sm leading-6 text-gray-700">
+                      {serviceBookingCheckout.customerNote}
+                    </p>
+                  </div>
+                ) : null}
               </div>
             ) : (
               <div className="max-h-[420px] space-y-5 overflow-y-auto pr-1">
@@ -1063,7 +1607,9 @@ export default async function CheckoutPage({ searchParams }: CheckoutPageProps) 
                 <span className="text-gray-500">
                   {isRestaurantReservationCheckout
                     ? "Reservation Service Charge"
-                    : "Shipping / Delivery"}
+                    : isServiceBookingCheckout
+                      ? "Appointment Service Charge"
+                      : "Shipping / Delivery"}
                 </span>
 
                 <span>
@@ -1098,13 +1644,17 @@ export default async function CheckoutPage({ searchParams }: CheckoutPageProps) 
               href={
                 restaurantReservationCheckout?.restaurantSlug
                   ? `/restaurants/${restaurantReservationCheckout.restaurantSlug}`
-                  : "/cart"
+                  : serviceBookingCheckout?.serviceSlug
+                    ? `/products/${serviceBookingCheckout.serviceSlug}`
+                    : "/cart"
               }
               className="mt-4 block text-center text-sm text-gray-500 underline"
             >
               {isRestaurantReservationCheckout
                 ? "Back to Restaurant"
-                : "Back to Cart"}
+                : isServiceBookingCheckout
+                  ? "Back to Service"
+                  : "Back to Cart"}
             </Link>
           </aside>
         </div>

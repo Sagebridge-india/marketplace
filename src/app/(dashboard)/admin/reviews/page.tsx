@@ -187,9 +187,9 @@ export default async function AdminReviewsPage() {
 
                   const vendorName =
                     review.vendor?.businessName ||
-                    review.product?.vendor.businessName ||
-                    review.service?.vendor.businessName ||
-                    "N/A";
+                    review.product?.vendor?.businessName ||
+                    review.service?.vendor?.businessName ||
+                    "Admin"
 
                   return (
                     <tr

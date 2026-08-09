@@ -8,6 +8,7 @@ type CartVendor = {
 
 type CartProductVariant = {
   id: string;
+  productId: string;
   title: string;
   sku: string | null;
   options: unknown;
@@ -34,7 +35,7 @@ type CartItemWithRelations = {
     stock: number;
     images: string[];
     status: string;
-    vendor: CartVendor;
+    vendor: CartVendor | null;
     category: { name: string } | null;
     variants: { id: string }[];
   } | null;
@@ -46,7 +47,7 @@ type CartItemWithRelations = {
     price: unknown;
     currency: string;
     status: string;
-    vendor: CartVendor;
+    vendor: CartVendor | null;
     category: { name: string } | null;
   } | null;
 
@@ -61,6 +62,10 @@ function getNumber(value: unknown, fallback = 0) {
   }
 
   return numberValue;
+}
+
+function getVendorName(vendor: CartVendor | null) {
+  return vendor?.businessName || "Oreya Marketplace";
 }
 
 function parseVariantOptions(value: unknown): Record<string, string> {
@@ -98,7 +103,7 @@ function getProductAvailabilityMessage(item: CartItemWithRelations) {
     return "Product not found.";
   }
 
-  if (product.vendor.status !== "APPROVED") {
+  if (product.vendor && product.vendor.status !== "APPROVED") {
     return "This vendor is not approved.";
   }
 
@@ -110,6 +115,10 @@ function getProductAvailabilityMessage(item: CartItemWithRelations) {
 
   if (productHasVariants && !item.variant) {
     return "Please select a valid product variation for this item.";
+  }
+
+  if (item.variant && item.variant.productId !== product.id) {
+    return "The selected product variation does not belong to this product.";
   }
 
   if (item.variant && !item.variant.isActive) {
@@ -136,7 +145,7 @@ function getServiceAvailabilityMessage(item: CartItemWithRelations) {
     return "Service not found.";
   }
 
-  if (service.vendor.status !== "APPROVED") {
+  if (service.vendor && service.vendor.status !== "APPROVED") {
     return "This vendor is not approved.";
   }
 
@@ -222,7 +231,7 @@ export async function getCustomerCart(
           id: cartItem.id,
           title: cartItem.product.title,
           slug: cartItem.product.slug,
-          vendor: cartItem.product.vendor.businessName,
+          vendor: getVendorName(cartItem.product.vendor),
           category: cartItem.product.category?.name || "Product",
           currency,
           price,
@@ -252,7 +261,7 @@ export async function getCustomerCart(
           id: cartItem.id,
           title: cartItem.service.title,
           slug: cartItem.service.slug,
-          vendor: cartItem.service.vendor.businessName,
+          vendor: getVendorName(cartItem.service.vendor),
           category: cartItem.service.category?.name || "Service",
           currency: cartItem.service.currency,
           price,

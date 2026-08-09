@@ -50,6 +50,25 @@ const BLOCKING_RESERVATION_STATUSES: RestaurantReservationStatus[] = [
   RestaurantReservationStatus.CONFIRMED,
 ];
 
+function normalizeText(value: unknown) {
+  return String(value || "").trim();
+}
+
+function normalizeOptionalId(value: unknown) {
+  const normalizedValue = normalizeText(value);
+
+  if (
+    !normalizedValue ||
+    normalizedValue === "null" ||
+    normalizedValue === "undefined" ||
+    normalizedValue === "ALL"
+  ) {
+    return null;
+  }
+
+  return normalizedValue;
+}
+
 function isValidDateString(value: string) {
   return /^\d{4}-\d{2}-\d{2}$/.test(value);
 }
@@ -131,12 +150,61 @@ function getDayDifferenceFromToday(date: string) {
   );
 }
 
+function normalizeTimeValue(value: string | null | undefined) {
+  const normalizedValue = normalizeText(value);
+
+  if (!normalizedValue) {
+    return "";
+  }
+
+  const twentyFourHourMatch =
+    /^(\d{1,2}):([0-5]\d)(?::[0-5]\d)?$/.exec(normalizedValue);
+
+  if (twentyFourHourMatch) {
+    const hours = Number(twentyFourHourMatch[1]);
+    const minutes = twentyFourHourMatch[2];
+
+    if (hours < 0 || hours > 23) {
+      return normalizedValue;
+    }
+
+    return `${String(hours).padStart(2, "0")}:${minutes}`;
+  }
+
+  const twelveHourMatch =
+    /^(\d{1,2}):([0-5]\d)\s*(AM|PM)$/i.exec(normalizedValue);
+
+  if (twelveHourMatch) {
+    let hours = Number(twelveHourMatch[1]);
+    const minutes = twelveHourMatch[2];
+    const period = twelveHourMatch[3].toUpperCase();
+
+    if (hours < 1 || hours > 12) {
+      return normalizedValue;
+    }
+
+    if (period === "PM" && hours < 12) {
+      hours += 12;
+    }
+
+    if (period === "AM" && hours === 12) {
+      hours = 0;
+    }
+
+    return `${String(hours).padStart(2, "0")}:${minutes}`;
+  }
+
+  return normalizedValue;
+}
+
 function parseTimeToMinutes(value: string | null | undefined) {
-  if (!value) {
+  const normalizedTime = normalizeTimeValue(value);
+
+  if (!normalizedTime) {
     return null;
   }
 
-  const match = /^([01]\d|2[0-3]):([0-5]\d)$/.exec(value);
+  const match = /^([01]\d|2[0-3]):([0-5]\d)$/.exec(normalizedTime);
 
   if (!match) {
     return null;
@@ -181,6 +249,10 @@ function formatTimeLabel(value: string) {
   )} ${period}`;
 }
 
+function formatSlotLabel(startTime: string, endTime: string) {
+  return `${formatTimeLabel(startTime)} - ${formatTimeLabel(endTime)}`;
+}
+
 function rangesOverlap(
   firstStart: number,
   firstEnd: number,
@@ -213,10 +285,10 @@ function getReservationDateDayOfWeek(date: string) {
 export async function calculateRestaurantAvailableSlots(
   input: CalculateRestaurantSlotsInput
 ): Promise<CalculateRestaurantSlotsResult> {
-  const restaurantId = input.restaurantId?.trim();
-  const date = input.date?.trim();
+  const restaurantId = normalizeText(input.restaurantId);
+  const date = normalizeText(input.date);
   const guestCount = Number(input.guestCount);
-  const selectedTableId = input.tableId?.trim() || null;
+  const selectedTableId = normalizeOptionalId(input.tableId);
 
   const emptyResult: CalculateRestaurantSlotsResult = {
     success: false,
@@ -382,8 +454,8 @@ export async function calculateRestaurantAvailableSlots(
     return {
       ...emptyResult,
       message: selectedTableId
-        ? "The selected table is not available for this guest count."
-        : "No active table is available for this guest count.",
+        ? "The selected table is not active, not reservable, or cannot serve this guest count."
+        : "No active reservable table is available for this guest count.",
     };
   }
 
@@ -399,15 +471,15 @@ export async function calculateRestaurantAvailableSlots(
     };
   }
 
-  const openTime = specialHour?.openTime || regularHour?.openTime || null;
-  const closeTime = specialHour?.closeTime || regularHour?.closeTime || null;
-
   if (!specialHour && (!regularHour || regularHour.isClosed)) {
     return {
       ...emptyResult,
       message: "The restaurant is closed on the selected day.",
     };
   }
+
+  const openTime = specialHour?.openTime || regularHour?.openTime || null;
+  const closeTime = specialHour?.closeTime || regularHour?.closeTime || null;
 
   const openMinutes = parseTimeToMinutes(openTime);
   const closeMinutes = parseTimeToMinutes(closeTime);
@@ -555,7 +627,7 @@ export async function calculateRestaurantAvailableSlots(
 
     slots.push({
       time: startTime,
-      label: formatTimeLabel(startTime),
+      label: formatSlotLabel(startTime, endTime),
       startTime,
       endTime,
       availableTables,
@@ -582,6 +654,8 @@ export async function validateRestaurantTableSlotAvailability(input: {
   startTime: string;
   guestCount: number;
 }): Promise<ValidateRestaurantTableSlotAvailabilityResult> {
+  const normalizedStartTime = normalizeTimeValue(input.startTime);
+
   const result = await calculateRestaurantAvailableSlots({
     restaurantId: input.restaurantId,
     date: input.date,
@@ -600,7 +674,9 @@ export async function validateRestaurantTableSlotAvailability(input: {
     };
   }
 
-  const slot = result.slots.find((item) => item.startTime === input.startTime);
+  const slot = result.slots.find((item) => {
+    return normalizeTimeValue(item.startTime) === normalizedStartTime;
+  });
 
   if (!slot) {
     return {

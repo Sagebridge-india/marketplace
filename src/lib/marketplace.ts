@@ -30,11 +30,26 @@ type ProductVariantOutput = {
   isDefault: boolean;
 };
 
+const publicOwnerVisibilityWhere = {
+  OR: [
+    {
+      vendorId: null,
+    },
+    {
+      vendor: {
+        is: {
+          status: "APPROVED" as const,
+        },
+      },
+    },
+  ],
+};
+
 function formatProduct(product: any): MarketplaceItem {
   const item = {
     id: product.id,
     title: product.title,
-    vendor: product.vendor.businessName,
+    vendor: product.vendor?.businessName || "Oreya Marketplace",
     category: product.category.name,
     price: Number(product.price),
     currency: product.currency,
@@ -55,7 +70,7 @@ function formatService(service: any): MarketplaceItem {
   const item = {
     id: service.id,
     title: service.title,
-    vendor: service.vendor.businessName,
+    vendor: service.vendor?.businessName || "Oreya Marketplace",
     category: service.category.name,
     price: Number(service.price),
     currency: service.currency,
@@ -191,12 +206,10 @@ export async function getHomeData() {
   const restaurants = await prisma.service.findMany({
     where: {
       status: "ACTIVE",
-      vendor: {
-        status: "APPROVED",
-      },
       category: {
         slug: "restaurants",
       },
+      ...publicOwnerVisibilityWhere,
     },
     include: {
       vendor: true,
@@ -211,12 +224,12 @@ export async function getHomeData() {
   const services = await prisma.service.findMany({
     where: {
       status: "ACTIVE",
-      vendor: {
-        status: "APPROVED",
-      },
       category: {
-        slug: "services",
+        slug: {
+          notIn: ["restaurants", "experiences"],
+        },
       },
+      ...publicOwnerVisibilityWhere,
     },
     include: {
       vendor: true,
@@ -231,12 +244,10 @@ export async function getHomeData() {
   const experiences = await prisma.service.findMany({
     where: {
       status: "ACTIVE",
-      vendor: {
-        status: "APPROVED",
-      },
       category: {
         slug: "experiences",
       },
+      ...publicOwnerVisibilityWhere,
     },
     include: {
       vendor: true,
@@ -251,9 +262,7 @@ export async function getHomeData() {
   const products = await prisma.product.findMany({
     where: {
       status: "ACTIVE",
-      vendor: {
-        status: "APPROVED",
-      },
+      ...publicOwnerVisibilityWhere,
     },
     include: {
       vendor: true,
@@ -276,24 +285,11 @@ export async function getHomeData() {
 export async function getCollectionData(
   slug: string
 ): Promise<CollectionData | null> {
-  const category = await prisma.category.findUnique({
-    where: {
-      slug,
-    },
-  });
-
-  if (!category) {
-    return null;
-  }
-
   if (slug === "products") {
     const products = await prisma.product.findMany({
       where: {
         status: "ACTIVE",
-        categoryId: category.id,
-        vendor: {
-          status: "APPROVED",
-        },
+        ...publicOwnerVisibilityWhere,
       },
       include: {
         vendor: true,
@@ -305,19 +301,54 @@ export async function getCollectionData(
     });
 
     return {
-      title: category.name,
-      slug: category.slug,
+      title: "Products",
+      slug: "products",
       items: products.map(formatProduct),
     };
+  }
+
+  if (slug === "services") {
+    const services = await prisma.service.findMany({
+      where: {
+        status: "ACTIVE",
+        category: {
+          slug: {
+            notIn: ["restaurants", "experiences"],
+          },
+        },
+        ...publicOwnerVisibilityWhere,
+      },
+      include: {
+        vendor: true,
+        category: true,
+      },
+      orderBy: {
+        createdAt: "desc",
+      },
+    });
+
+    return {
+      title: "Services",
+      slug: "services",
+      items: services.map(formatService),
+    };
+  }
+
+  const category = await prisma.category.findUnique({
+    where: {
+      slug,
+    },
+  });
+
+  if (!category) {
+    return null;
   }
 
   const services = await prisma.service.findMany({
     where: {
       status: "ACTIVE",
       categoryId: category.id,
-      vendor: {
-        status: "APPROVED",
-      },
+      ...publicOwnerVisibilityWhere,
     },
     include: {
       vendor: true,
@@ -339,9 +370,7 @@ export async function getAllMarketplaceItems(): Promise<MarketplaceItem[]> {
   const products = await prisma.product.findMany({
     where: {
       status: "ACTIVE",
-      vendor: {
-        status: "APPROVED",
-      },
+      ...publicOwnerVisibilityWhere,
     },
     include: {
       vendor: true,
@@ -355,9 +384,7 @@ export async function getAllMarketplaceItems(): Promise<MarketplaceItem[]> {
   const services = await prisma.service.findMany({
     where: {
       status: "ACTIVE",
-      vendor: {
-        status: "APPROVED",
-      },
+      ...publicOwnerVisibilityWhere,
     },
     include: {
       vendor: true,
@@ -378,9 +405,7 @@ export async function getMarketplaceItemBySlug(
     where: {
       slug,
       status: "ACTIVE",
-      vendor: {
-        status: "APPROVED",
-      },
+      ...publicOwnerVisibilityWhere,
     },
     include: {
       vendor: true,
@@ -412,7 +437,8 @@ export async function getMarketplaceItemBySlug(
       description: product.description,
       images: product.images || [],
       stock: product.stock,
-      vendorSlug: product.vendor.slug,
+      vendorSlug: product.vendor?.slug || "",
+      vendorDescription: product.vendor?.description || null,
       ...getDetailFields(product),
       ...getProductVariationFields(product),
     } as MarketplaceDetailItem;
@@ -422,9 +448,7 @@ export async function getMarketplaceItemBySlug(
     where: {
       slug,
       status: "ACTIVE",
-      vendor: {
-        status: "APPROVED",
-      },
+      ...publicOwnerVisibilityWhere,
     },
     include: {
       vendor: true,
@@ -438,7 +462,8 @@ export async function getMarketplaceItemBySlug(
       description: service.description,
       images: service.images || [],
       duration: service.duration,
-      vendorSlug: service.vendor.slug,
+      vendorSlug: service.vendor?.slug || "",
+      vendorDescription: service.vendor?.description || null,
       ...getDetailFields(service),
       options: [],
       variants: [],
@@ -460,37 +485,41 @@ export async function searchMarketplaceItems(
   const products = await prisma.product.findMany({
     where: {
       status: "ACTIVE",
-      vendor: {
-        status: "APPROVED",
-      },
-      OR: [
+      AND: [
+        publicOwnerVisibilityWhere,
         {
-          title: {
-            contains: searchText,
-            mode: "insensitive",
-          },
-        },
-        {
-          description: {
-            contains: searchText,
-            mode: "insensitive",
-          },
-        },
-        {
-          vendor: {
-            businessName: {
-              contains: searchText,
-              mode: "insensitive",
+          OR: [
+            {
+              title: {
+                contains: searchText,
+                mode: "insensitive",
+              },
             },
-          },
-        },
-        {
-          category: {
-            name: {
-              contains: searchText,
-              mode: "insensitive",
+            {
+              description: {
+                contains: searchText,
+                mode: "insensitive",
+              },
             },
-          },
+            {
+              vendor: {
+                is: {
+                  businessName: {
+                    contains: searchText,
+                    mode: "insensitive",
+                  },
+                },
+              },
+            },
+            {
+              category: {
+                name: {
+                  contains: searchText,
+                  mode: "insensitive",
+                },
+              },
+            },
+          ],
         },
       ],
     },
@@ -506,37 +535,41 @@ export async function searchMarketplaceItems(
   const services = await prisma.service.findMany({
     where: {
       status: "ACTIVE",
-      vendor: {
-        status: "APPROVED",
-      },
-      OR: [
+      AND: [
+        publicOwnerVisibilityWhere,
         {
-          title: {
-            contains: searchText,
-            mode: "insensitive",
-          },
-        },
-        {
-          description: {
-            contains: searchText,
-            mode: "insensitive",
-          },
-        },
-        {
-          vendor: {
-            businessName: {
-              contains: searchText,
-              mode: "insensitive",
+          OR: [
+            {
+              title: {
+                contains: searchText,
+                mode: "insensitive",
+              },
             },
-          },
-        },
-        {
-          category: {
-            name: {
-              contains: searchText,
-              mode: "insensitive",
+            {
+              description: {
+                contains: searchText,
+                mode: "insensitive",
+              },
             },
-          },
+            {
+              vendor: {
+                is: {
+                  businessName: {
+                    contains: searchText,
+                    mode: "insensitive",
+                  },
+                },
+              },
+            },
+            {
+              category: {
+                name: {
+                  contains: searchText,
+                  mode: "insensitive",
+                },
+              },
+            },
+          ],
         },
       ],
     },

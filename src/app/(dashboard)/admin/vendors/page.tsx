@@ -38,6 +38,34 @@ function formatDate(date: Date) {
   }).format(date);
 }
 
+function getStatusClass(status: VendorStatus) {
+  if (status === "APPROVED") {
+    return "border-green-200 bg-green-50 text-green-700";
+  }
+
+  if (status === "REJECTED") {
+    return "border-red-200 bg-red-50 text-red-700";
+  }
+
+  if (status === "SUSPENDED") {
+    return "border-gray-300 bg-gray-100 text-gray-700";
+  }
+
+  return "border-yellow-200 bg-yellow-50 text-yellow-700";
+}
+
+function getDisplayValue(value: string | null | undefined) {
+  return value && value.trim() ? value : "Not available";
+}
+
+function getVendorAddress(vendor: AdminVendorRow) {
+  return (
+    vendor.addressLine1 ||
+    vendor.address ||
+    "Not available"
+  );
+}
+
 export default async function AdminVendorsPage() {
   const user = await getCurrentUser();
 
@@ -77,6 +105,17 @@ export default async function AdminVendorsPage() {
     },
   })) as unknown as AdminVendorRow[];
 
+  const totalVendors = vendors.length;
+  const pendingVendors = vendors.filter(
+    (vendor) => vendor.status === "PENDING"
+  ).length;
+  const approvedVendors = vendors.filter(
+    (vendor) => vendor.status === "APPROVED"
+  ).length;
+  const suspendedVendors = vendors.filter(
+    (vendor) => vendor.status === "SUSPENDED"
+  ).length;
+
   return (
     <main className="min-h-screen bg-white px-6 py-10 text-black lg:px-20">
       <div className="mx-auto max-w-[1440px]">
@@ -90,24 +129,46 @@ export default async function AdminVendorsPage() {
               Vendor Approvals
             </h1>
 
-            <p className="mt-3 text-sm text-gray-500">
-              Review vendor registrations and approve, reject, or suspend vendor
-              accounts.
+            <p className="mt-3 max-w-2xl text-sm leading-6 text-gray-500">
+              Review vendor registrations and manage vendor account approval
+              status.
             </p>
           </div>
 
           <Link
             href="/admin/dashboard"
-            className="rounded-full bg-black px-5 py-3 text-sm font-medium text-white"
+            className="w-fit rounded-full bg-black px-5 py-3 text-sm font-medium text-white"
           >
             Back to Admin
           </Link>
         </div>
 
+        <div className="mb-8 grid gap-4 md:grid-cols-2 xl:grid-cols-4">
+          <div className="rounded-[22px] border border-gray-200 bg-white p-5 shadow-sm">
+            <p className="text-sm text-gray-500">Total Vendors</p>
+            <p className="mt-2 text-2xl font-semibold">{totalVendors}</p>
+          </div>
+
+          <div className="rounded-[22px] border border-gray-200 bg-white p-5 shadow-sm">
+            <p className="text-sm text-gray-500">Pending Approval</p>
+            <p className="mt-2 text-2xl font-semibold">{pendingVendors}</p>
+          </div>
+
+          <div className="rounded-[22px] border border-gray-200 bg-white p-5 shadow-sm">
+            <p className="text-sm text-gray-500">Approved Vendors</p>
+            <p className="mt-2 text-2xl font-semibold">{approvedVendors}</p>
+          </div>
+
+          <div className="rounded-[22px] border border-gray-200 bg-white p-5 shadow-sm">
+            <p className="text-sm text-gray-500">Suspended Vendors</p>
+            <p className="mt-2 text-2xl font-semibold">{suspendedVendors}</p>
+          </div>
+        </div>
+
         <div className="grid grid-cols-1 gap-5">
           {vendors.length === 0 ? (
             <div className="rounded-2xl border border-dashed border-gray-300 p-10 text-center">
-              <h2 className="text-xl font-semibold">No vendors found</h2>
+              <h2 className="text-xl font-semibold">No Vendors Found</h2>
 
               <p className="mt-2 text-sm text-gray-500">
                 There are currently no vendor registrations.
@@ -115,18 +176,22 @@ export default async function AdminVendorsPage() {
             </div>
           ) : (
             vendors.map((vendor) => (
-              <div
+              <article
                 key={vendor.id}
-                className="rounded-[26px] border border-gray-200 p-6"
+                className="rounded-[26px] border border-gray-200 bg-white p-6 shadow-sm"
               >
-                <div className="grid grid-cols-1 gap-6 lg:grid-cols-[1fr_280px]">
-                  <div>
+                <div className="grid grid-cols-1 gap-6 lg:grid-cols-[minmax(0,1fr)_280px]">
+                  <div className="min-w-0">
                     <div className="flex flex-wrap items-center gap-3">
-                      <h2 className="text-2xl font-semibold">
+                      <h2 className="break-words text-2xl font-semibold">
                         {vendor.businessName}
                       </h2>
 
-                      <span className="rounded-full bg-gray-100 px-3 py-1 text-xs font-semibold">
+                      <span
+                        className={`rounded-full border px-3 py-1 text-xs font-semibold uppercase tracking-wide ${getStatusClass(
+                          vendor.status
+                        )}`}
+                      >
                         {vendor.status}
                       </span>
                     </div>
@@ -134,27 +199,27 @@ export default async function AdminVendorsPage() {
                     <div className="mt-4 grid grid-cols-1 gap-3 text-sm text-gray-600 md:grid-cols-2">
                       <p>
                         <strong className="text-black">Owner:</strong>{" "}
-                        {vendor.user.name || "Not available"}
+                        {getDisplayValue(vendor.user.name)}
                       </p>
 
-                      <p>
+                      <p className="break-all">
                         <strong className="text-black">Email:</strong>{" "}
                         {vendor.user.email}
                       </p>
 
                       <p>
                         <strong className="text-black">Phone:</strong>{" "}
-                        {vendor.phone || "Not available"}
+                        {getDisplayValue(vendor.phone)}
                       </p>
 
                       <p>
                         <strong className="text-black">City:</strong>{" "}
-                        {vendor.city || "Not available"}
+                        {getDisplayValue(vendor.city)}
                       </p>
 
                       <p>
                         <strong className="text-black">Country:</strong>{" "}
-                        {vendor.country || "Not available"}
+                        {getDisplayValue(vendor.country)}
                       </p>
 
                       <p>
@@ -173,11 +238,9 @@ export default async function AdminVendorsPage() {
                       </p>
                     </div>
 
-                    <p className="mt-4 text-sm text-gray-500">
-                      Address:{" "}
-                      {vendor.addressLine1 ||
-                        vendor.address ||
-                        "Not available"}
+                    <p className="mt-4 text-sm leading-6 text-gray-500">
+                      <strong className="text-black">Address:</strong>{" "}
+                      {getVendorAddress(vendor)}
                     </p>
                   </div>
 
@@ -187,7 +250,7 @@ export default async function AdminVendorsPage() {
                         Available Actions
                       </p>
 
-                      <p className="mt-2 text-sm text-gray-600">
+                      <p className="mt-2 text-sm leading-6 text-gray-600">
                         Review the complete vendor profile before changing the
                         account status.
                       </p>
@@ -208,7 +271,7 @@ export default async function AdminVendorsPage() {
                     </div>
                   </div>
                 </div>
-              </div>
+              </article>
             ))
           )}
         </div>

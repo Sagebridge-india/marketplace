@@ -207,7 +207,7 @@ export default async function VendorRestaurantsPage() {
           </Link>
         </section>
       ) : (
-        <div className="grid grid-cols-1 gap-6">
+        <div className="grid grid-cols-1 gap-4 2xl:gap-6">
           {restaurants.map((restaurant) => {
             const imageUrl = getRestaurantImage(
               restaurant.coverImage,
@@ -219,8 +219,8 @@ export default async function VendorRestaurantsPage() {
                 key={restaurant.id}
                 className="overflow-hidden rounded-2xl border border-gray-200 bg-white shadow-sm dark:border-gray-800 dark:bg-white/[0.03]"
               >
-                <div className="grid grid-cols-1 lg:grid-cols-[280px_1fr]">
-                  <div className="relative h-56 bg-gray-100 dark:bg-gray-800 lg:h-full">
+                <div className="grid grid-cols-1 xl:grid-cols-[160px_minmax(0,1fr)] 2xl:grid-cols-[280px_minmax(0,1fr)]">
+                  <div className="relative h-52 bg-gray-100 dark:bg-gray-800 xl:h-full">
                     <img
                       src={imageUrl}
                       alt={restaurant.name}
@@ -228,12 +228,12 @@ export default async function VendorRestaurantsPage() {
                     />
                   </div>
 
-                  <div className="p-5">
-                    <div className="flex flex-col gap-4 xl:flex-row xl:items-start xl:justify-between">
-                      <div>
-                        <div className="mb-3 flex flex-wrap items-center gap-2">
+                  <div className="min-w-0 p-4 xl:p-2.5 2xl:p-5">
+                    <div className="grid grid-cols-1 gap-2 xl:grid-cols-[minmax(0,1fr)_220px] xl:items-start 2xl:flex 2xl:flex-row 2xl:items-start 2xl:justify-between 2xl:gap-5">
+                      <div className="min-w-0">
+                        <div className="mb-1.5 flex flex-wrap items-center gap-1.5 2xl:mb-3 2xl:gap-2">
                           <span
-                            className={`inline-flex rounded-full border px-2.5 py-1 text-xs font-medium ${getStatusBadgeClass(
+                            className={`inline-flex rounded-full border px-2.5 py-1 text-xs font-medium xl:px-1.5 xl:py-0.5 xl:text-[10px] 2xl:px-2.5 2xl:py-1 2xl:text-xs ${getStatusBadgeClass(
                               restaurant.status
                             )}`}
                           >
@@ -241,7 +241,7 @@ export default async function VendorRestaurantsPage() {
                           </span>
 
                           <span
-                            className={`inline-flex rounded-full border px-2.5 py-1 text-xs font-medium ${
+                            className={`inline-flex rounded-full border px-2.5 py-1 text-xs font-medium xl:px-1.5 xl:py-0.5 xl:text-[10px] 2xl:px-2.5 2xl:py-1 2xl:text-xs ${
                               restaurant.isTableReservationAvailable
                                 ? "border-green-200 bg-green-50 text-green-700 dark:border-green-500/20 dark:bg-green-500/10 dark:text-green-400"
                                 : "border-red-200 bg-red-50 text-red-700 dark:border-red-500/20 dark:bg-red-500/10 dark:text-red-400"
@@ -253,11 +253,11 @@ export default async function VendorRestaurantsPage() {
                           </span>
                         </div>
 
-                        <h2 className="text-xl font-semibold text-gray-800 dark:text-white/90">
+                        <h2 className="text-lg font-semibold text-gray-800 dark:text-white/90 xl:text-base 2xl:text-xl">
                           {restaurant.name}
                         </h2>
 
-                        <p className="mt-1 text-sm text-gray-500 dark:text-gray-400">
+                        <p className="mt-1 text-sm text-gray-500 dark:text-gray-400 xl:mt-0.5 xl:text-xs 2xl:mt-1 2xl:text-sm">
                           {formatLocation(
                             restaurant.area,
                             restaurant.city,
@@ -266,17 +266,17 @@ export default async function VendorRestaurantsPage() {
                         </p>
 
                         {restaurant.shortDescription ? (
-                          <p className="mt-3 max-w-3xl text-sm leading-6 text-gray-600 dark:text-gray-300">
+                          <p className="mt-2 max-w-3xl text-sm leading-5 text-gray-600 dark:text-gray-300 xl:mt-1 xl:overflow-hidden xl:text-ellipsis xl:whitespace-nowrap xl:text-xs xl:leading-4 2xl:mt-3 2xl:overflow-visible 2xl:whitespace-normal 2xl:text-sm 2xl:leading-6">
                             {restaurant.shortDescription}
                           </p>
                         ) : null}
 
                         {restaurant.cuisineTypes.length > 0 ? (
-                          <div className="mt-3 flex flex-wrap gap-2">
+                          <div className="mt-2 flex flex-wrap gap-1.5 xl:mt-1 2xl:mt-3 2xl:gap-2">
                             {restaurant.cuisineTypes.map((cuisine) => (
                               <span
                                 key={cuisine}
-                                className="rounded-full border border-gray-200 bg-gray-50 px-3 py-1 text-xs font-medium text-gray-600 dark:border-gray-700 dark:bg-gray-800 dark:text-gray-300"
+                                className="rounded-full border border-gray-200 bg-gray-50 px-2.5 py-0.5 text-[11px] font-medium text-gray-600 dark:border-gray-700 dark:bg-gray-800 dark:text-gray-300 xl:px-2 xl:text-[10px] 2xl:px-3 2xl:py-1 2xl:text-xs"
                               >
                                 {cuisine}
                               </span>
@@ -285,77 +285,77 @@ export default async function VendorRestaurantsPage() {
                         ) : null}
                       </div>
 
-                      <div className="grid grid-cols-2 gap-3 text-center sm:min-w-[430px] sm:grid-cols-4">
-                        <div className="rounded-xl bg-gray-50 p-3 dark:bg-gray-900">
-                          <p className="text-lg font-semibold text-gray-800 dark:text-white/90">
+                      <div className="grid w-full grid-cols-2 gap-1.5 text-center sm:grid-cols-4 xl:grid-cols-2 2xl:w-auto 2xl:min-w-[430px] 2xl:grid-cols-4 2xl:gap-3">
+                        <div className="rounded-lg bg-gray-50 p-1 dark:bg-gray-900 2xl:rounded-xl 2xl:p-3">
+                          <p className="text-sm font-semibold text-gray-800 dark:text-white/90 2xl:text-lg">
                             {restaurant._count.operatingHours}
                           </p>
-                          <p className="mt-1 text-xs text-gray-500 dark:text-gray-400">
+                          <p className="text-[9px] leading-3 text-gray-500 dark:text-gray-400 2xl:mt-1 2xl:text-xs 2xl:leading-normal">
                             Open Days
                           </p>
                         </div>
 
-                        <div className="rounded-xl bg-gray-50 p-3 dark:bg-gray-900">
-                          <p className="text-lg font-semibold text-gray-800 dark:text-white/90">
+                        <div className="rounded-lg bg-gray-50 p-1 dark:bg-gray-900 2xl:rounded-xl 2xl:p-3">
+                          <p className="text-sm font-semibold text-gray-800 dark:text-white/90 2xl:text-lg">
                             {restaurant._count.menuItems}
                           </p>
-                          <p className="mt-1 text-xs text-gray-500 dark:text-gray-400">
+                          <p className="text-[9px] leading-3 text-gray-500 dark:text-gray-400 2xl:mt-1 2xl:text-xs 2xl:leading-normal">
                             Menus
                           </p>
                         </div>
 
-                        <div className="rounded-xl bg-gray-50 p-3 dark:bg-gray-900">
-                          <p className="text-lg font-semibold text-gray-800 dark:text-white/90">
+                        <div className="rounded-lg bg-gray-50 p-1 dark:bg-gray-900 2xl:rounded-xl 2xl:p-3">
+                          <p className="text-sm font-semibold text-gray-800 dark:text-white/90 2xl:text-lg">
                             {restaurant._count.tables}
                           </p>
-                          <p className="mt-1 text-xs text-gray-500 dark:text-gray-400">
+                          <p className="text-[9px] leading-3 text-gray-500 dark:text-gray-400 2xl:mt-1 2xl:text-xs 2xl:leading-normal">
                             Tables
                           </p>
                         </div>
 
-                        <div className="rounded-xl bg-gray-50 p-3 dark:bg-gray-900">
-                          <p className="text-lg font-semibold text-gray-800 dark:text-white/90">
+                        <div className="rounded-lg bg-gray-50 p-1 dark:bg-gray-900 2xl:rounded-xl 2xl:p-3">
+                          <p className="text-sm font-semibold text-gray-800 dark:text-white/90 2xl:text-lg">
                             {restaurant._count.reservations}
                           </p>
-                          <p className="mt-1 text-xs text-gray-500 dark:text-gray-400">
+                          <p className="text-[9px] leading-3 text-gray-500 dark:text-gray-400 2xl:mt-1 2xl:text-xs 2xl:leading-normal">
                             Reservations
                           </p>
                         </div>
                       </div>
                     </div>
 
-                    <div className="mt-5 grid grid-cols-1 gap-3 border-t border-gray-200 pt-5 dark:border-gray-800 sm:grid-cols-2 xl:grid-cols-6">
+                    <div className="mt-2 grid grid-cols-1 gap-1.5 border-t border-gray-200 pt-2 dark:border-gray-800 sm:grid-cols-2 xl:grid-cols-6 2xl:mt-5 2xl:gap-3 2xl:pt-5">
                       <Link
                         href={`/vendor/restaurants/${restaurant.id}/edit`}
-                        className="inline-flex items-center justify-center rounded-lg border border-gray-300 bg-white px-4 py-2.5 text-sm font-medium text-gray-700 shadow-sm hover:bg-gray-50 dark:border-gray-700 dark:bg-gray-800 dark:text-gray-300"
+                        className="inline-flex min-h-8 items-center justify-center rounded-lg border border-gray-300 bg-white px-1.5 py-1.5 text-center text-[10px] font-medium leading-tight text-gray-700 shadow-sm hover:bg-gray-50 dark:border-gray-700 dark:bg-gray-800 dark:text-gray-300 2xl:px-4 2xl:py-2.5 2xl:text-sm"
                       >
                         Edit Restaurant
                       </Link>
 
                       <Link
                         href={`/vendor/restaurants/${restaurant.id}/menu`}
-                        className="inline-flex items-center justify-center rounded-lg bg-amber-500 px-4 py-2.5 text-sm font-medium text-white shadow-sm hover:bg-amber-600"
+                        className="inline-flex min-h-8 items-center justify-center rounded-lg bg-amber-500 px-1.5 py-1.5 text-center text-[10px] font-medium leading-tight text-white shadow-sm hover:bg-amber-600 2xl:px-4 2xl:py-2.5 2xl:text-sm"
                       >
                         Manage Menu
                       </Link>
 
                       <Link
                         href={`/vendor/restaurants/${restaurant.id}/hours`}
-                        className="inline-flex items-center justify-center rounded-lg bg-gray-100 px-4 py-2.5 text-sm font-medium text-gray-700 shadow-sm hover:bg-gray-200"
+                        className="inline-flex min-h-8 items-center justify-center rounded-lg bg-gray-100 px-1.5 py-1.5 text-center text-[10px] font-medium leading-tight text-gray-700 shadow-sm hover:bg-gray-200 2xl:px-4 2xl:py-2.5 2xl:text-sm"
                       >
                         Operating Hours
                       </Link>
 
                       <Link
                         href={`/vendor/restaurants/${restaurant.id}/tables`}
-                        className="inline-flex items-center justify-center rounded-lg bg-gray-900 px-4 py-2.5 text-sm font-medium text-white shadow-sm hover:bg-gray-800 dark:bg-white dark:text-gray-900"
+                        className="inline-flex min-h-8 items-center justify-center rounded-lg bg-gray-900 px-1.5 py-1.5 text-center text-[10px] font-medium leading-tight text-white shadow-sm hover:bg-gray-800 dark:bg-white dark:text-gray-900 2xl:px-4 2xl:py-2.5 2xl:text-sm"
                       >
                         Tables
                       </Link>
 
                       <Link
                         href="/vendor/restaurant-reservations"
-                        className="inline-flex items-center justify-center rounded-lg border border-gray-300 bg-white px-4 py-2.5 text-sm font-medium text-gray-700 shadow-sm hover:bg-gray-50 dark:border-gray-700 dark:bg-gray-800 dark:text-gray-300"
+                        className="inline-flex min-h-8 items-center justify-center rounded-lg border border-gray-300 bg-white px-1.5 py-1.5 text-center text-[10px] font-medium leading-tight text-gray-700 shadow-sm hover:bg-gray-50 dark:border-gray-700 dark:bg-gray-800 dark:text-gray-300 2xl:px-4 2xl:py-2.5 2xl:text-sm"
                       >
                         Reservations
                       </Link>
@@ -363,7 +363,7 @@ export default async function VendorRestaurantsPage() {
                       <Link
                         href={`/restaurants/${restaurant.slug}`}
                         target="_blank"
-                        className="inline-flex items-center justify-center rounded-lg border border-gray-300 bg-white px-4 py-2.5 text-sm font-medium text-gray-700 shadow-sm hover:bg-gray-50 dark:border-gray-700 dark:bg-gray-800 dark:text-gray-300"
+                        className="inline-flex min-h-8 items-center justify-center rounded-lg border border-gray-300 bg-white px-1.5 py-1.5 text-center text-[10px] font-medium leading-tight text-gray-700 shadow-sm hover:bg-gray-50 dark:border-gray-700 dark:bg-gray-800 dark:text-gray-300 2xl:px-4 2xl:py-2.5 2xl:text-sm"
                       >
                         View Public Page
                       </Link>

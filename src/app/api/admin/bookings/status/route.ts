@@ -1,5 +1,5 @@
+import { BookingStatus, PaymentStatus, Prisma } from "@prisma/client";
 import { NextResponse } from "next/server";
-import { Prisma } from "@prisma/client";
 import { getCurrentUser } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
 import {
@@ -15,66 +15,68 @@ type UpdateAdminBookingStatusBody = {
   note?: string;
 };
 
-const allowedBookingStatuses = [
-  "PENDING",
-  "CONFIRMED",
-  "REJECTED",
-  "CANCELLED",
-  "COMPLETED",
+const allowedBookingStatuses: BookingStatus[] = [
+  BookingStatus.PENDING,
+  BookingStatus.CONFIRMED,
+  BookingStatus.REJECTED,
+  BookingStatus.CANCELLED,
+  BookingStatus.COMPLETED,
 ];
 
-const nonActiveStatuses = ["REJECTED", "CANCELLED"];
+const nonActiveStatuses: BookingStatus[] = [
+  BookingStatus.REJECTED,
+  BookingStatus.CANCELLED,
+];
 
-function isNonActiveBookingStatus(status: string) {
+function isValidBookingStatus(status: string): status is BookingStatus {
+  return allowedBookingStatuses.includes(status as BookingStatus);
+}
+
+function isNonActiveBookingStatus(status: BookingStatus) {
   return nonActiveStatuses.includes(status);
 }
 
-function getStatusTitle(status: string) {
-  if (status === "CONFIRMED") {
-    return "Booking Confirmed";
-  }
+function parseOptionalText(value: unknown) {
+  const text = String(value || "").trim();
 
-  if (status === "REJECTED") {
-    return "Booking Rejected";
-  }
+  return text.length > 0 ? text : null;
+}
 
-  if (status === "CANCELLED") {
-    return "Booking Cancelled";
-  }
-
-  if (status === "COMPLETED") {
-    return "Booking Completed";
-  }
+function getStatusTitle(status: BookingStatus) {
+  if (status === BookingStatus.CONFIRMED) return "Booking Confirmed";
+  if (status === BookingStatus.REJECTED) return "Booking Rejected";
+  if (status === BookingStatus.CANCELLED) return "Booking Cancelled";
+  if (status === BookingStatus.COMPLETED) return "Booking Completed";
 
   return "Booking Status Updated";
 }
 
 function getCustomerStatusMessage({
   status,
-  vendorName,
+  ownerName,
   serviceTitle,
 }: {
-  status: string;
-  vendorName: string;
+  status: BookingStatus;
+  ownerName: string;
   serviceTitle: string;
 }) {
-  if (status === "CONFIRMED") {
-    return `Admin ne aapki ${vendorName} ke saath ${serviceTitle} booking confirm kar di hai.`;
+  if (status === BookingStatus.CONFIRMED) {
+    return `${ownerName} has confirmed your ${serviceTitle} appointment.`;
   }
 
-  if (status === "REJECTED") {
-    return `Admin ne aapki ${vendorName} ke saath ${serviceTitle} booking reject kar di hai.`;
+  if (status === BookingStatus.REJECTED) {
+    return `${ownerName} has rejected your ${serviceTitle} appointment.`;
   }
 
-  if (status === "CANCELLED") {
-    return `Admin ne aapki ${vendorName} ke saath ${serviceTitle} booking cancel kar di hai.`;
+  if (status === BookingStatus.CANCELLED) {
+    return `${ownerName} has cancelled your ${serviceTitle} appointment.`;
   }
 
-  if (status === "COMPLETED") {
-    return `Admin ne aapki ${vendorName} ke saath ${serviceTitle} booking completed mark kar di hai.`;
+  if (status === BookingStatus.COMPLETED) {
+    return `${ownerName} has marked your ${serviceTitle} appointment as completed.`;
   }
 
-  return `Admin ne aapki ${vendorName} ke saath ${serviceTitle} booking ka status update kiya hai.`;
+  return `${ownerName} has updated your ${serviceTitle} appointment status.`;
 }
 
 function getVendorStatusMessage({
@@ -82,40 +84,69 @@ function getVendorStatusMessage({
   customerName,
   serviceTitle,
 }: {
-  status: string;
+  status: BookingStatus;
   customerName: string;
   serviceTitle: string;
 }) {
-  if (status === "CONFIRMED") {
-    return `Admin ne ${customerName} ki ${serviceTitle} booking confirm kar di hai.`;
+  if (status === BookingStatus.CONFIRMED) {
+    return `${customerName}'s ${serviceTitle} appointment has been confirmed by admin.`;
   }
 
-  if (status === "REJECTED") {
-    return `Admin ne ${customerName} ki ${serviceTitle} booking reject kar di hai.`;
+  if (status === BookingStatus.REJECTED) {
+    return `${customerName}'s ${serviceTitle} appointment has been rejected by admin.`;
   }
 
-  if (status === "CANCELLED") {
-    return `Admin ne ${customerName} ki ${serviceTitle} booking cancel kar di hai.`;
+  if (status === BookingStatus.CANCELLED) {
+    return `${customerName}'s ${serviceTitle} appointment has been cancelled by admin.`;
   }
 
-  if (status === "COMPLETED") {
-    return `Admin ne ${customerName} ki ${serviceTitle} booking completed mark kar di hai.`;
+  if (status === BookingStatus.COMPLETED) {
+    return `${customerName}'s ${serviceTitle} appointment has been marked as completed by admin.`;
   }
 
-  return `Admin ne ${customerName} ki ${serviceTitle} booking ka status update kiya hai.`;
+  return `${customerName}'s ${serviceTitle} appointment status has been updated by admin.`;
 }
 
-function formatBooking(booking: any) {
+function formatBooking(booking: {
+  id: string;
+  customerId: string;
+  vendorId: string | null;
+  serviceId: string;
+  slotId: string;
+  bookingDate: Date;
+  startTime: string;
+  endTime: string;
+  durationMinutes: number | null;
+  amount: Prisma.Decimal;
+  currency: string;
+  status: BookingStatus;
+  paymentStatus: PaymentStatus;
+  customerNote: string | null;
+  vendorNote: string | null;
+  cancelReason: string | null;
+  createdAt: Date;
+  customer: {
+    name: string;
+    email: string;
+  };
+  vendor: {
+    businessName: string;
+  } | null;
+  service: {
+    title: string;
+    slug: string;
+  };
+}) {
   return {
     id: booking.id,
     customerId: booking.customerId,
-    customerName: booking.customer?.name || "",
-    customerEmail: booking.customer?.email || "",
+    customerName: booking.customer.name,
+    customerEmail: booking.customer.email,
     vendorId: booking.vendorId,
-    vendorName: booking.vendor?.businessName || "",
+    vendorName: booking.vendor?.businessName || "Admin Service",
     serviceId: booking.serviceId,
-    serviceTitle: booking.service?.title || "",
-    serviceSlug: booking.service?.slug || "",
+    serviceTitle: booking.service.title,
+    serviceSlug: booking.service.slug,
     slotId: booking.slotId,
     bookingDate: booking.bookingDate,
     startTime: booking.startTime,
@@ -138,20 +169,14 @@ export async function PATCH(request: Request) {
 
     if (!user) {
       return NextResponse.json(
-        {
-          success: false,
-          message: "Please login first.",
-        },
+        { success: false, message: "Please login first." },
         { status: 401 }
       );
     }
 
     if (user.role !== "ADMIN") {
       return NextResponse.json(
-        {
-          success: false,
-          message: "Only admin can update booking status.",
-        },
+        { success: false, message: "Only admins can update booking status." },
         { status: 403 }
       );
     }
@@ -159,28 +184,24 @@ export async function PATCH(request: Request) {
     const body = (await request.json()) as UpdateAdminBookingStatusBody;
 
     const bookingId = body.bookingId?.trim();
-    const nextStatus = body.status?.trim().toUpperCase();
-    const note = body.note?.trim() || null;
+    const requestedStatus = String(body.status || "").trim().toUpperCase();
+    const note = parseOptionalText(body.note);
 
     if (!bookingId) {
       return NextResponse.json(
-        {
-          success: false,
-          message: "Booking ID required hai.",
-        },
+        { success: false, message: "Booking ID is required." },
         { status: 400 }
       );
     }
 
-    if (!nextStatus || !allowedBookingStatuses.includes(nextStatus)) {
+    if (!isValidBookingStatus(requestedStatus)) {
       return NextResponse.json(
-        {
-          success: false,
-          message: "Invalid booking status.",
-        },
+        { success: false, message: "Invalid booking status." },
         { status: 400 }
       );
     }
+
+    const nextStatus = requestedStatus as BookingStatus;
 
     const existingBooking = await prisma.booking.findUnique({
       where: {
@@ -193,10 +214,7 @@ export async function PATCH(request: Request) {
 
     if (!existingBooking) {
       return NextResponse.json(
-        {
-          success: false,
-          message: "Booking nahi mili.",
-        },
+        { success: false, message: "Booking was not found." },
         { status: 404 }
       );
     }
@@ -248,12 +266,9 @@ export async function PATCH(request: Request) {
           id: existingBooking.id,
         },
         data: {
-          status: nextStatus as any,
+          status: nextStatus,
           vendorNote: note,
-          cancelReason:
-            nextStatus === "REJECTED" || nextStatus === "CANCELLED"
-              ? note
-              : existingBooking.cancelReason,
+          cancelReason: isNonActiveBookingStatus(nextStatus) ? note : null,
         },
         include: {
           customer: {
@@ -284,13 +299,17 @@ export async function PATCH(request: Request) {
       });
     });
 
-    await createManyNotifications([
-      {
+    const ownerName = updatedBooking.vendor?.businessName || "Admin team";
+    const ownerType = updatedBooking.vendor ? "VENDOR" : "ADMIN";
+    const notifications: Parameters<typeof createManyNotifications>[0] = [];
+
+    if (previousStatus !== updatedBooking.status) {
+      notifications.push({
         userId: updatedBooking.customerId,
         title: getStatusTitle(updatedBooking.status),
         message: getCustomerStatusMessage({
           status: updatedBooking.status,
-          vendorName: updatedBooking.vendor.businessName,
+          ownerName,
           serviceTitle: updatedBooking.service.title,
         }),
         type: getBookingStatusNotificationType(updatedBooking.status),
@@ -301,8 +320,10 @@ export async function PATCH(request: Request) {
           currentStatus: updatedBooking.status,
           customerId: updatedBooking.customerId,
           customerName: updatedBooking.customer.name,
+          ownerName,
+          ownerType,
           vendorId: updatedBooking.vendorId,
-          vendorName: updatedBooking.vendor.businessName,
+          vendorName: updatedBooking.vendor?.businessName || null,
           serviceId: updatedBooking.serviceId,
           serviceTitle: updatedBooking.service.title,
           bookingDate: updatedBooking.bookingDate.toISOString(),
@@ -314,38 +335,47 @@ export async function PATCH(request: Request) {
           cancelReason: updatedBooking.cancelReason,
           updatedBy: "ADMIN",
         },
-      },
-      {
-        userId: updatedBooking.vendor.userId,
-        title: getStatusTitle(updatedBooking.status),
-        message: getVendorStatusMessage({
-          status: updatedBooking.status,
-          customerName: updatedBooking.customer.name,
-          serviceTitle: updatedBooking.service.title,
-        }),
-        type: getBookingStatusNotificationType(updatedBooking.status),
-        link: "/vendor",
-        metadata: {
-          bookingId: updatedBooking.id,
-          previousStatus,
-          currentStatus: updatedBooking.status,
-          customerId: updatedBooking.customerId,
-          customerName: updatedBooking.customer.name,
-          vendorId: updatedBooking.vendorId,
-          vendorName: updatedBooking.vendor.businessName,
-          serviceId: updatedBooking.serviceId,
-          serviceTitle: updatedBooking.service.title,
-          bookingDate: updatedBooking.bookingDate.toISOString(),
-          startTime: updatedBooking.startTime,
-          endTime: updatedBooking.endTime,
-          amount: Number(updatedBooking.amount),
-          currency: updatedBooking.currency,
-          note,
-          cancelReason: updatedBooking.cancelReason,
-          updatedBy: "ADMIN",
-        },
-      },
-    ]);
+      });
+
+      if (updatedBooking.vendor?.userId) {
+        notifications.push({
+          userId: updatedBooking.vendor.userId,
+          title: getStatusTitle(updatedBooking.status),
+          message: getVendorStatusMessage({
+            status: updatedBooking.status,
+            customerName: updatedBooking.customer.name,
+            serviceTitle: updatedBooking.service.title,
+          }),
+          type: getBookingStatusNotificationType(updatedBooking.status),
+          link: "/vendor",
+          metadata: {
+            bookingId: updatedBooking.id,
+            previousStatus,
+            currentStatus: updatedBooking.status,
+            customerId: updatedBooking.customerId,
+            customerName: updatedBooking.customer.name,
+            ownerName,
+            ownerType,
+            vendorId: updatedBooking.vendorId,
+            vendorName: updatedBooking.vendor.businessName,
+            serviceId: updatedBooking.serviceId,
+            serviceTitle: updatedBooking.service.title,
+            bookingDate: updatedBooking.bookingDate.toISOString(),
+            startTime: updatedBooking.startTime,
+            endTime: updatedBooking.endTime,
+            amount: Number(updatedBooking.amount),
+            currency: updatedBooking.currency,
+            note,
+            cancelReason: updatedBooking.cancelReason,
+            updatedBy: "ADMIN",
+          },
+        });
+      }
+    }
+
+    if (notifications.length > 0) {
+      await createManyNotifications(notifications);
+    }
 
     return NextResponse.json({
       success: true,
@@ -359,29 +389,20 @@ export async function PATCH(request: Request) {
       return NextResponse.json(
         {
           success: false,
-          message: "Slot fully booked hai. Status update nahi ho sakta.",
+          message:
+            "This slot is already full. Booking status cannot be changed to an active status.",
         },
         { status: 400 }
-      );
-    }
-
-    if (
-      error instanceof Prisma.PrismaClientKnownRequestError &&
-      error.code === "P2025"
-    ) {
-      return NextResponse.json(
-        {
-          success: false,
-          message: "Booking record nahi mila.",
-        },
-        { status: 404 }
       );
     }
 
     return NextResponse.json(
       {
         success: false,
-        message: "Booking status update nahi ho paaya.",
+        message:
+          error instanceof Error
+            ? error.message
+            : "Unable to update booking status.",
       },
       { status: 500 }
     );

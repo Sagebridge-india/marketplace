@@ -1,12 +1,22 @@
 "use client";
 
+import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { ChangeEvent, FormEvent, useState } from "react";
+import {
+  ChangeEvent,
+  DragEvent,
+  FormEvent,
+  useRef,
+  useState,
+} from "react";
+
+import type { ContentLimits } from "@/lib/content-limits";
 
 type CategoryOption = {
   id: string;
   name: string;
 };
+
 
 type SpecificationRow = {
   id: string;
@@ -24,18 +34,17 @@ type ServiceForEdit = {
   duration?: number | null;
   images: string[];
   status: "DRAFT" | "ACTIVE" | "INACTIVE";
-
   specifications?: unknown;
   specificationImage?: string | null;
   exchangePolicy?: string | null;
   refundPolicy?: string | null;
-  aboutBrand?: string | null;
-  brandImage?: string | null;
 };
 
 type ServiceEditFormProps = {
   service: ServiceForEdit;
   categories: CategoryOption[];
+  maxImageUploadSizeMb: number;
+  contentLimits: ContentLimits;
 };
 
 type UploadResponse = {
@@ -43,6 +52,14 @@ type UploadResponse = {
   message?: string;
   urls?: string[];
 };
+
+const ACCEPTED_IMAGE_TYPES = new Set([
+  "image/jpeg",
+  "image/png",
+  "image/webp",
+  "image/gif",
+  "image/avif",
+]);
 
 function getStringValue(value: unknown) {
   if (value === null || value === undefined) {
@@ -52,24 +69,17 @@ function getStringValue(value: unknown) {
   return String(value);
 }
 
-function getImageListFromText(value: string) {
-  return value
-    .split(/\r?\n/)
-    .map((url) => url.trim())
-    .filter(Boolean);
-}
-
-function createSpecificationRow(): SpecificationRow {
-  return {
-    id: `${Date.now()}-${Math.random().toString(36).slice(2)}`,
-    label: "",
-    value: "",
-  };
-}
-
-function getInitialSpecificationRows(value: unknown): SpecificationRow[] {
+function getInitialSpecificationRows(
+  value: unknown
+): SpecificationRow[] {
   if (!Array.isArray(value)) {
-    return [createSpecificationRow()];
+    return [
+      {
+        id: "initial-0",
+        label: "",
+        value: "",
+      },
+    ];
   }
 
   const rows = value
@@ -79,9 +89,8 @@ function getInitialSpecificationRows(value: unknown): SpecificationRow[] {
       }
 
       const row = item as Record<string, unknown>;
-
-      const label = String(row.label || "").trim();
-      const itemValue = String(row.value || "").trim();
+      const label = getStringValue(row.label).trim();
+      const itemValue = getStringValue(row.value).trim();
 
       if (!label && !itemValue) {
         return null;
@@ -93,12 +102,24 @@ function getInitialSpecificationRows(value: unknown): SpecificationRow[] {
         value: itemValue,
       };
     })
-    .filter((item): item is SpecificationRow => Boolean(item));
+    .filter(
+      (item): item is SpecificationRow => item !== null
+    );
 
-  return rows.length > 0 ? rows : [createSpecificationRow()];
+  return rows.length > 0
+    ? rows
+    : [
+        {
+          id: "initial-0",
+          label: "",
+          value: "",
+        },
+      ];
 }
 
-function getCleanSpecifications(rows: SpecificationRow[]) {
+function getCleanSpecifications(
+  rows: SpecificationRow[]
+) {
   return rows
     .map((row) => ({
       label: row.label.trim(),
@@ -110,66 +131,108 @@ function getCleanSpecifications(rows: SpecificationRow[]) {
 export default function ServiceEditForm({
   service,
   categories,
+  maxImageUploadSizeMb,
+  contentLimits,
 }: ServiceEditFormProps) {
   const router = useRouter();
 
+  const maximumImageUploadSizeMb =
+    Number.isFinite(maxImageUploadSizeMb) &&
+    maxImageUploadSizeMb > 0
+      ? maxImageUploadSizeMb
+      : 5;
+
+  const maximumImageUploadSizeBytes =
+    maximumImageUploadSizeMb * 1024 * 1024;
+  const fileInputRef = useRef<HTMLInputElement | null>(
+    null
+  );
+
+  const initialSpecificationRows =
+    getInitialSpecificationRows(
+      service.specifications
+    );
+
+  const specificationCounterRef = useRef(
+    initialSpecificationRows.length
+  );
+
   const initialImages = Array.isArray(service.images)
-    ? service.images.filter(Boolean)
+    ? Array.from(
+        new Set(
+          service.images
+            .map((image) => image.trim())
+            .filter(Boolean)
+        )
+      )
     : [];
 
-  const [title, setTitle] = useState(service.title || "");
+  const [title, setTitle] = useState(
+    service.title || ""
+  );
+
   const [categoryId, setCategoryId] = useState(
     service.categoryId || categories[0]?.id || ""
   );
-  const [description, setDescription] = useState(service.description || "");
-  const [price, setPrice] = useState(getStringValue(service.price));
-  const [currency, setCurrency] = useState(service.currency || "AED");
+
+  const [description, setDescription] = useState(
+    service.description || ""
+  );
+
+  const [price, setPrice] = useState(
+    getStringValue(service.price)
+  );
+
+  const [currency, setCurrency] = useState(
+    service.currency || "AED"
+  );
+
   const [duration, setDuration] = useState(
-    getStringValue(service.duration || "")
-  );
-  const [status, setStatus] = useState<ServiceForEdit["status"]>(
-    service.status || "DRAFT"
+    getStringValue(service.duration)
   );
 
-  const [images, setImages] = useState(initialImages.join("\n"));
-  const [imageUrls, setImageUrls] = useState<string[]>(initialImages);
+  const [status, setStatus] = useState<
+    ServiceForEdit["status"]
+  >(service.status || "DRAFT");
 
-  const [specifications, setSpecifications] = useState<SpecificationRow[]>(
-    getInitialSpecificationRows(service.specifications)
-  );
-  const [specificationImage, setSpecificationImage] = useState(
-    service.specificationImage || ""
-  );
+  const [imageUrls, setImageUrls] =
+    useState<string[]>(initialImages);
+
+  const [specificationImage, setSpecificationImage] =
+    useState(service.specificationImage || "");
+
+  const [specifications, setSpecifications] = useState<
+    SpecificationRow[]
+  >(initialSpecificationRows);
+
   const [exchangePolicy, setExchangePolicy] = useState(
     service.exchangePolicy || ""
   );
-  const [refundPolicy, setRefundPolicy] = useState(service.refundPolicy || "");
-  const [aboutBrand, setAboutBrand] = useState(service.aboutBrand || "");
-  const [brandImage, setBrandImage] = useState(service.brandImage || "");
 
-  const [uploadingImages, setUploadingImages] = useState(false);
+  const [refundPolicy, setRefundPolicy] = useState(
+    service.refundPolicy || ""
+  );
+
+  const [isDragging, setIsDragging] = useState(false);
+
+  const [uploadingImages, setUploadingImages] =
+    useState(false);
+
   const [loading, setLoading] = useState(false);
+
   const [message, setMessage] = useState("");
-  const [errorMessage, setErrorMessage] = useState("");
 
-  function updateImagesFromText(value: string) {
-    setImages(value);
-    setImageUrls(getImageListFromText(value));
-  }
+  const [errorMessage, setErrorMessage] =
+    useState("");
 
-  function removeImage(urlToRemove: string) {
-    const updatedImages = imageUrls.filter((url) => url !== urlToRemove);
+  function createSpecificationRow(): SpecificationRow {
+    specificationCounterRef.current += 1;
 
-    setImageUrls(updatedImages);
-    setImages(updatedImages.join("\n"));
-
-    if (specificationImage === urlToRemove) {
-      setSpecificationImage("");
-    }
-
-    if (brandImage === urlToRemove) {
-      setBrandImage("");
-    }
+    return {
+      id: `new-${specificationCounterRef.current}`,
+      label: "",
+      value: "",
+    };
   }
 
   function updateSpecification(
@@ -199,26 +262,81 @@ export default function ServiceEditForm({
   function removeSpecificationRow(id: string) {
     setSpecifications((currentRows) => {
       if (currentRows.length === 1) {
-        return [createSpecificationRow()];
+        return [
+          {
+            ...currentRows[0],
+            label: "",
+            value: "",
+          },
+        ];
       }
 
-      return currentRows.filter((row) => row.id !== id);
+      return currentRows.filter(
+        (row) => row.id !== id
+      );
     });
   }
 
-  async function handleImageUpload(event: ChangeEvent<HTMLInputElement>) {
-    const files = Array.from(event.target.files || []);
+  function makePrimaryImage(image: string) {
+    setImageUrls((currentImages) => [
+      image,
+      ...currentImages.filter(
+        (currentImage) => currentImage !== image
+      ),
+    ]);
+  }
 
+  function removeImage(imageToRemove: string) {
+    setImageUrls((currentImages) =>
+      currentImages.filter(
+        (image) => image !== imageToRemove
+      )
+    );
+
+    if (specificationImage === imageToRemove) {
+      setSpecificationImage("");
+    }
+  }
+
+  async function uploadFiles(files: File[]) {
     if (!files.length) {
+      return;
+    }
+
+    const unsupportedFile = files.find(
+      (file) =>
+        !ACCEPTED_IMAGE_TYPES.has(file.type)
+    );
+
+    if (unsupportedFile) {
+      setMessage("");
+      setErrorMessage(
+        "Only JPG, PNG, WEBP, GIF and AVIF image files are supported."
+      );
+      return;
+    }
+
+    const oversizedFile = files.find(
+      (file) =>
+        file.size > maximumImageUploadSizeBytes
+    );
+
+    if (oversizedFile) {
+      setMessage("");
+      setErrorMessage(
+        `Each image must be ${maximumImageUploadSizeMb} MB or smaller.`
+      );
       return;
     }
 
     try {
       setUploadingImages(true);
-      setErrorMessage("");
       setMessage("");
+      setErrorMessage("");
 
       const formData = new FormData();
+
+      formData.append("folder", "services");
 
       files.forEach((file) => {
         formData.append("files", file);
@@ -230,7 +348,9 @@ export default function ServiceEditForm({
         body: formData,
       });
 
-      const data: UploadResponse = await response.json();
+      const data: UploadResponse = await response
+        .json()
+        .catch(() => ({}));
 
       if (response.status === 401) {
         router.push("/login");
@@ -238,59 +358,171 @@ export default function ServiceEditForm({
       }
 
       if (!response.ok) {
-        setErrorMessage(data.message || "Unable to upload images.");
+        setErrorMessage(
+          data.message ||
+            "Unable to upload the selected images."
+        );
         return;
       }
 
-      const uploadedUrls = data.urls || [];
-      const updatedImages = [...imageUrls, ...uploadedUrls];
+      const uploadedImages = Array.isArray(
+        data.urls
+      )
+        ? data.urls.filter(
+            (url): url is string =>
+              typeof url === "string" &&
+              Boolean(url.trim())
+          )
+        : [];
 
-      setImageUrls(updatedImages);
-      setImages(updatedImages.join("\n"));
+      setImageUrls((currentImages) =>
+        Array.from(
+          new Set([
+            ...currentImages,
+            ...uploadedImages,
+          ])
+        )
+      );
 
-      setMessage(data.message || "Images uploaded successfully.");
-      event.target.value = "";
+      setMessage(
+        data.message ||
+          `${uploadedImages.length} image${
+            uploadedImages.length === 1
+              ? ""
+              : "s"
+          } uploaded successfully.`
+      );
     } catch (error) {
-      console.error("SERVICE_IMAGE_UPLOAD_ERROR", error);
-      setErrorMessage("Something went wrong while uploading images.");
+      console.error(
+        "SERVICE_IMAGE_UPLOAD_ERROR",
+        error
+      );
+
+      setErrorMessage(
+        "Something went wrong while uploading the selected images."
+      );
     } finally {
       setUploadingImages(false);
     }
   }
 
-  async function handleSubmit(event: FormEvent<HTMLFormElement>) {
+  async function handleImageUpload(
+    event: ChangeEvent<HTMLInputElement>
+  ) {
+    const files = Array.from(
+      event.target.files || []
+    );
+
+    await uploadFiles(files);
+    event.target.value = "";
+  }
+
+  function handleDragOver(
+    event: DragEvent<HTMLDivElement>
+  ) {
     event.preventDefault();
+    setIsDragging(true);
+  }
+
+  function handleDragLeave(
+    event: DragEvent<HTMLDivElement>
+  ) {
+    event.preventDefault();
+    setIsDragging(false);
+  }
+
+  async function handleDrop(
+    event: DragEvent<HTMLDivElement>
+  ) {
+    event.preventDefault();
+    setIsDragging(false);
+
+    await uploadFiles(
+      Array.from(event.dataTransfer.files || [])
+    );
+  }
+
+  async function handleSubmit(
+    event: FormEvent<HTMLFormElement>
+  ) {
+    event.preventDefault();
+
+    if (!title.trim()) {
+      setMessage("");
+      setErrorMessage(
+        "Service title is required."
+      );
+      return;
+    }
+
+    if (!categoryId) {
+      setMessage("");
+      setErrorMessage(
+        "Please select a service category."
+      );
+      return;
+    }
+
+    if (description.trim().length > contentLimits.description) {
+      setMessage("");
+      setErrorMessage(
+        `Service description cannot exceed ${contentLimits.description} characters.`
+      );
+      return;
+    }
+
+    if (exchangePolicy.trim().length > contentLimits.exchangePolicy) {
+      setMessage("");
+      setErrorMessage(
+        `Service exchange policy cannot exceed ${contentLimits.exchangePolicy} characters.`
+      );
+      return;
+    }
+
+    if (refundPolicy.trim().length > contentLimits.refundPolicy) {
+      setMessage("");
+      setErrorMessage(
+        `Service refund policy cannot exceed ${contentLimits.refundPolicy} characters.`
+      );
+      return;
+    }
 
     try {
       setLoading(true);
       setMessage("");
       setErrorMessage("");
 
-      const response = await fetch(`/api/vendor/services/${service.id}`, {
-        method: "PUT",
-        headers: {
-          "Content-Type": "application/json",
-        },
-        credentials: "include",
-        body: JSON.stringify({
-          title,
-          categoryId,
-          description,
-          price,
-          currency,
-          duration,
-          status,
-          images,
-          specifications: getCleanSpecifications(specifications),
-          specificationImage,
-          exchangePolicy,
-          refundPolicy,
-          aboutBrand,
-          brandImage,
-        }),
-      });
+      const response = await fetch(
+        `/api/vendor/services/${service.id}`,
+        {
+          method: "PUT",
+          headers: {
+            "Content-Type": "application/json",
+          },
+          credentials: "include",
+          body: JSON.stringify({
+            title,
+            categoryId,
+              description,
+            price,
+            currency,
+            duration,
+            status,
+            images: imageUrls.join("\n"),
+            specifications:
+              getCleanSpecifications(
+                specifications
+              ),
+            specificationImage,
+            exchangePolicy,
+            refundPolicy,
+              }),
+        }
+      );
 
-      const data = await response.json();
+      const data = await response
+        .json()
+        .catch(() => ({}));
 
       if (response.status === 401) {
         router.push("/login");
@@ -298,426 +530,668 @@ export default function ServiceEditForm({
       }
 
       if (!response.ok) {
-        setErrorMessage(data.message || "Unable to update the service.");
+        setErrorMessage(
+          data.message ||
+            "Unable to update the service."
+        );
         return;
       }
 
-      setMessage(data.message || "Service updated successfully.");
+      setMessage(
+        data.message ||
+          "Service updated successfully."
+      );
+
       router.refresh();
     } catch (error) {
-      console.error("UPDATE_SERVICE_ERROR", error);
-      setErrorMessage("Something went wrong. Please try again.");
+      console.error(
+        "UPDATE_SERVICE_ERROR",
+        error
+      );
+
+      setErrorMessage(
+        "Something went wrong while updating the service."
+      );
     } finally {
       setLoading(false);
     }
   }
 
+  const inputClassName =
+    "h-11 w-full rounded-lg border border-gray-300 bg-transparent px-4 py-2.5 text-sm text-gray-800 placeholder:text-gray-400 outline-none transition focus:border-brand-500 focus:ring-3 focus:ring-brand-500/10 disabled:cursor-not-allowed disabled:bg-gray-100 disabled:text-gray-500 dark:border-gray-700 dark:bg-gray-900 dark:text-white/90 dark:placeholder:text-white/30";
+
+  const textareaClassName =
+    "w-full rounded-lg border border-gray-300 bg-transparent px-4 py-3 text-sm text-gray-800 placeholder:text-gray-400 outline-none transition focus:border-brand-500 focus:ring-3 focus:ring-brand-500/10 dark:border-gray-700 dark:bg-gray-900 dark:text-white/90 dark:placeholder:text-white/30";
+
+  const labelClassName =
+    "mb-1.5 block text-sm font-medium text-gray-700 dark:text-gray-300";
+
   return (
-    <div className="rounded-[28px] border border-gray-200 bg-white p-6">
-      {message && (
-        <div className="mb-5 rounded-2xl border border-green-200 bg-green-50 px-4 py-3 text-sm text-green-700">
+    <form
+      onSubmit={handleSubmit}
+      className="rounded-2xl border border-gray-200 bg-white p-5 shadow-sm dark:border-gray-800 dark:bg-white/[0.03] lg:p-7"
+    >
+      <div className="mb-6">
+        <h2 className="font-heading text-xl text-gray-900 dark:text-white">
+          Service Details
+        </h2>
+
+        <p className="mt-1 text-sm text-gray-500 dark:text-gray-400">
+          Update the service information, assigned
+          provider, supporting images and customer-facing
+          content.
+        </p>
+      </div>
+
+      {message ? (
+        <div
+          role="status"
+          className="mb-6 rounded-lg bg-green-50 px-4 py-3 text-sm text-green-700 dark:bg-green-500/10 dark:text-green-400"
+        >
           {message}
         </div>
-      )}
+      ) : null}
 
-      {errorMessage && (
-        <div className="mb-5 rounded-2xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">
+      {errorMessage ? (
+        <div
+          role="alert"
+          className="mb-6 rounded-lg bg-red-50 px-4 py-3 text-sm text-red-700 dark:bg-red-500/10 dark:text-red-400"
+        >
           {errorMessage}
         </div>
-      )}
+      ) : null}
 
-      <form onSubmit={handleSubmit} className="space-y-8">
-        <div className="rounded-3xl border border-gray-100 bg-gray-50 p-5">
-          <h2 className="mb-5 font-heading text-lg uppercase text-gray-900">
-            Basic Service Details
-          </h2>
+      <section>
+        <div className="mb-5 flex flex-col gap-1">
+          <h3 className="text-base font-semibold text-gray-900 dark:text-white">
+            Basic Information
+          </h3>
 
-          <div className="space-y-5">
+          <p className="text-sm text-gray-500 dark:text-gray-400">
+            Update the service, pricing and availability.
+          </p>
+        </div>
+
+        <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
+          <div className="lg:col-span-2">
+            <label
+              htmlFor="serviceTitle"
+              className={labelClassName}
+            >
+              Service Title{" "}
+              <span className="text-error-500">
+                *
+              </span>
+            </label>
+
+            <input
+              id="serviceTitle"
+              type="text"
+              value={title}
+              onChange={(event) =>
+                setTitle(event.target.value)
+              }
+              placeholder="Example: Full Body Scrub for Women"
+              className={inputClassName}
+              required
+            />
+          </div>
+
+          <div>
+            <label
+              htmlFor="serviceCategory"
+              className={labelClassName}
+            >
+              Category{" "}
+              <span className="text-error-500">
+                *
+              </span>
+            </label>
+
+            <select
+              id="serviceCategory"
+              value={categoryId}
+              onChange={(event) =>
+                setCategoryId(event.target.value)
+              }
+              className={inputClassName}
+              required
+            >
+              {categories.length === 0 ? (
+                <option value="">
+                  No categories available
+                </option>
+              ) : (
+                categories.map((category) => (
+                  <option
+                    key={category.id}
+                    value={category.id}
+                  >
+                    {category.name}
+                  </option>
+                ))
+              )}
+            </select>
+          </div>
+
+          <div className="lg:col-span-2">
+            <div className="mb-1.5 flex items-center justify-between gap-4">
+              <label
+                htmlFor="serviceDescription"
+                className="block text-sm font-medium text-gray-700 dark:text-gray-300"
+              >
+                Description
+              </label>
+
+              <span className="text-xs text-gray-400">
+                {description.length}/
+                {contentLimits.description}
+              </span>
+            </div>
+
+            <textarea
+              id="serviceDescription"
+              rows={5}
+              value={description}
+              onChange={(event) =>
+                setDescription(event.target.value)
+              }
+              maxLength={contentLimits.description}
+              placeholder="Describe the service, customer benefits and important booking information."
+              className={textareaClassName}
+            />
+          </div>
+
+          <div className="grid grid-cols-1 gap-5 sm:grid-cols-2 lg:col-span-2 lg:grid-cols-4">
             <div>
-              <label className="mb-2 block text-sm font-medium">
-                Service Title
+              <label
+                htmlFor="servicePrice"
+                className={labelClassName}
+              >
+                Price{" "}
+                <span className="text-error-500">
+                  *
+                </span>
               </label>
 
               <input
-                type="text"
-                value={title}
-                onChange={(event) => setTitle(event.target.value)}
-                placeholder="Example: Full Body Scrub for Women"
-                className="w-full rounded-full border border-gray-200 bg-white px-5 py-3 text-sm outline-none focus:border-black"
+                id="servicePrice"
+                type="number"
+                min="0"
+                step="0.01"
+                value={price}
+                onChange={(event) =>
+                  setPrice(event.target.value)
+                }
+                placeholder="149"
+                className={inputClassName}
                 required
               />
             </div>
 
             <div>
-              <label className="mb-2 block text-sm font-medium">
-                Category
+              <label
+                htmlFor="serviceCurrency"
+                className={labelClassName}
+              >
+                Currency
               </label>
 
               <select
-                value={categoryId}
-                onChange={(event) => setCategoryId(event.target.value)}
-                className="w-full rounded-full border border-gray-200 bg-white px-5 py-3 text-sm outline-none focus:border-black"
-                required
+                id="serviceCurrency"
+                value={currency}
+                onChange={(event) =>
+                  setCurrency(
+                    event.target.value
+                  )
+                }
+                className={inputClassName}
               >
-                {categories.length === 0 ? (
-                  <option value="">No categories found</option>
-                ) : (
-                  categories.map((category) => (
-                    <option key={category.id} value={category.id}>
-                      {category.name}
-                    </option>
-                  ))
-                )}
+                <option value="AED">AED</option>
+                <option value="USD">USD</option>
+                <option value="INR">INR</option>
               </select>
             </div>
 
             <div>
-              <label className="mb-2 block text-sm font-medium">
-                Description
+              <label
+                htmlFor="serviceDuration"
+                className={labelClassName}
+              >
+                Duration in Minutes
               </label>
 
-              <textarea
-                value={description}
-                onChange={(event) => setDescription(event.target.value)}
-                placeholder="Write a detailed service description."
-                className="min-h-[130px] w-full rounded-2xl border border-gray-200 bg-white px-5 py-4 text-sm outline-none focus:border-black"
+              <input
+                id="serviceDuration"
+                type="number"
+                min="0"
+                value={duration}
+                onChange={(event) =>
+                  setDuration(
+                    event.target.value
+                  )
+                }
+                placeholder="60"
+                className={inputClassName}
               />
             </div>
 
-            <div className="grid grid-cols-1 gap-5 md:grid-cols-3">
-              <div>
-                <label className="mb-2 block text-sm font-medium">
-                  Price
-                </label>
-
-                <input
-                  type="number"
-                  min="0"
-                  step="0.01"
-                  value={price}
-                  onChange={(event) => setPrice(event.target.value)}
-                  placeholder="149"
-                  className="w-full rounded-full border border-gray-200 bg-white px-5 py-3 text-sm outline-none focus:border-black"
-                  required
-                />
-              </div>
-
-              <div>
-                <label className="mb-2 block text-sm font-medium">
-                  Currency
-                </label>
-
-                <select
-                  value={currency}
-                  onChange={(event) => setCurrency(event.target.value)}
-                  className="w-full rounded-full border border-gray-200 bg-white px-5 py-3 text-sm outline-none focus:border-black"
-                >
-                  <option value="AED">AED</option>
-                  <option value="USD">USD</option>
-                  <option value="INR">INR</option>
-                </select>
-              </div>
-
-              <div>
-                <label className="mb-2 block text-sm font-medium">
-                  Duration in Minutes
-                </label>
-
-                <input
-                  type="number"
-                  min="0"
-                  value={duration}
-                  onChange={(event) => setDuration(event.target.value)}
-                  placeholder="60"
-                  className="w-full rounded-full border border-gray-200 bg-white px-5 py-3 text-sm outline-none focus:border-black"
-                />
-              </div>
-            </div>
-
             <div>
-              <label className="mb-2 block text-sm font-medium">
+              <label
+                htmlFor="serviceStatus"
+                className={labelClassName}
+              >
                 Status
               </label>
 
               <select
+                id="serviceStatus"
                 value={status}
                 onChange={(event) =>
                   setStatus(
-                    event.target.value as "DRAFT" | "ACTIVE" | "INACTIVE"
+                    event.target
+                      .value as ServiceForEdit["status"]
                   )
                 }
-                className="w-full rounded-full border border-gray-200 bg-white px-5 py-3 text-sm outline-none focus:border-black"
+                className={inputClassName}
               >
-                <option value="DRAFT">Draft</option>
-                <option value="ACTIVE">Active</option>
-                <option value="INACTIVE">Inactive</option>
+                <option value="DRAFT">
+                  Draft
+                </option>
+                <option value="ACTIVE">
+                  Active
+                </option>
+                <option value="INACTIVE">
+                  Inactive
+                </option>
               </select>
             </div>
           </div>
         </div>
+      </section>
 
-        <div className="rounded-3xl border border-gray-100 bg-gray-50 p-5">
-          <h2 className="mb-5 font-heading text-lg uppercase text-gray-900">
-            Service Images
-          </h2>
+      <section className="mt-8 border-t border-gray-200 pt-7 dark:border-gray-800">
+        <div className="mb-5 flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+          <div>
+            <h3 className="text-base font-semibold text-gray-900 dark:text-white">
+              Service Images
+            </h3>
 
-          <div className="rounded-2xl border border-dashed border-gray-300 bg-white p-5">
-            <input
-              type="file"
-              accept="image/*"
-              multiple
-              onChange={handleImageUpload}
-              disabled={uploadingImages}
-              className="block w-full text-sm text-gray-600 file:mr-4 file:rounded-full file:border-0 file:bg-black file:px-5 file:py-2 file:text-sm file:font-medium file:text-white disabled:cursor-not-allowed disabled:opacity-60"
-            />
-
-            <p className="mt-3 text-xs text-gray-500">
-              JPG, PNG, WEBP, and GIF formats are allowed. Maximum file size is
-              5 MB per image.
+            <p className="mt-1 text-sm text-gray-500 dark:text-gray-400">
+              Upload or manage high-quality service
+              images. Image paths remain internal and are
+              not displayed in the form.
             </p>
-
-            {uploadingImages && (
-              <p className="mt-3 text-sm font-medium text-blue-600">
-                Uploading images...
-              </p>
-            )}
           </div>
 
-          {imageUrls.length > 0 && (
-            <div className="mt-5 grid grid-cols-2 gap-4 md:grid-cols-4">
-              {imageUrls.map((url) => (
-                <div
-                  key={url}
-                  className="overflow-hidden rounded-2xl border border-gray-200 bg-white"
-                >
-                  <div className="aspect-square overflow-hidden bg-gray-100">
-                    <img
-                      src={url}
-                      alt="Service preview"
-                      className="h-full w-full object-cover"
-                    />
-                  </div>
-
-                  <div className="grid grid-cols-3 border-t border-gray-100">
-                    <button
-                      type="button"
-                      onClick={() => setSpecificationImage(url)}
-                      className="bg-white px-2 py-2 text-xs text-blue-600 underline"
-                    >
-                      Specification Image
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={() => setBrandImage(url)}
-                      className="bg-white px-2 py-2 text-xs text-blue-600 underline"
-                    >
-                      Brand Image
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={() => removeImage(url)}
-                      className="bg-white px-2 py-2 text-xs text-red-600 underline"
-                    >
-                      Remove
-                    </button>
-                  </div>
-                </div>
-              ))}
-            </div>
-          )}
-
-          <textarea
-            value={images}
-            onChange={(event) => updateImagesFromText(event.target.value)}
-            placeholder={`Uploaded image URLs will appear here.\nYou can also paste image URLs manually, one per line.`}
-            className="mt-5 min-h-[110px] w-full rounded-2xl border border-gray-200 bg-white px-5 py-4 text-sm outline-none focus:border-black"
-          />
-
-          <p className="mt-2 text-xs text-gray-500">
-            Uploaded image URLs will appear here after upload. Use the
-            Specification Image button to select the image displayed in the
-            specifications section.
-          </p>
+          <span className="inline-flex w-fit rounded-full bg-gray-100 px-3 py-1.5 text-xs font-semibold text-gray-600 dark:bg-gray-800 dark:text-gray-300">
+            {imageUrls.length} image
+            {imageUrls.length === 1
+              ? ""
+              : "s"}
+          </span>
         </div>
 
-        <div className="rounded-3xl border border-gray-100 bg-gray-50 p-5">
-          <h2 className="mb-5 font-heading text-lg uppercase text-gray-900">
-            Service Detail Page Content
-          </h2>
+        <div
+          onDragOver={handleDragOver}
+          onDragLeave={handleDragLeave}
+          onDrop={(event) => {
+            void handleDrop(event);
+          }}
+          className={`flex min-h-[190px] flex-col items-center justify-center rounded-2xl border-2 border-dashed px-6 py-8 text-center transition ${
+            isDragging
+              ? "border-brand-500 bg-brand-50 dark:bg-brand-500/10"
+              : "border-gray-300 bg-gray-50 hover:border-brand-400 dark:border-gray-700 dark:bg-gray-900"
+          }`}
+        >
+          <input
+            ref={fileInputRef}
+            type="file"
+            accept="image/jpeg,image/png,image/webp,image/gif,image/avif"
+            multiple
+            onChange={(event) => {
+              void handleImageUpload(event);
+            }}
+            disabled={uploadingImages}
+            className="sr-only"
+          />
 
-          <div className="space-y-6">
-            <div>
-              <div className="mb-3 flex items-center justify-between gap-4">
-                <label className="block text-sm font-medium">
-                  Specifications
-                </label>
+          <div className="flex h-12 w-12 items-center justify-center rounded-xl bg-gray-900 text-white dark:bg-white dark:text-gray-900">
+            <svg
+              width="24"
+              height="24"
+              viewBox="0 0 24 24"
+              fill="none"
+              aria-hidden="true"
+            >
+              <path
+                d="M12 16V4m0 0L7.5 8.5M12 4l4.5 4.5M5 14.5v3.75A1.75 1.75 0 0 0 6.75 20h10.5A1.75 1.75 0 0 0 19 18.25V14.5"
+                stroke="currentColor"
+                strokeWidth="1.8"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              />
+            </svg>
+          </div>
+
+          <p className="mt-4 font-semibold text-gray-900 dark:text-white">
+            Drag and drop images here
+          </p>
+
+          <p className="mt-1 text-sm text-gray-500 dark:text-gray-400">
+            JPG, PNG, WEBP, GIF or AVIF. Maximum{" "}
+            {maximumImageUploadSizeMb} MB per image.
+          </p>
+
+          <button
+            type="button"
+            onClick={() =>
+              fileInputRef.current?.click()
+            }
+            disabled={uploadingImages}
+            className="mt-4 inline-flex items-center justify-center rounded-full bg-gray-900 px-5 py-2.5 text-sm font-medium text-white transition hover:bg-gray-800 disabled:cursor-not-allowed disabled:opacity-60 dark:bg-white dark:text-gray-900"
+          >
+            {uploadingImages
+              ? "Uploading Images..."
+              : "Choose Images"}
+          </button>
+        </div>
+
+        {imageUrls.length > 0 ? (
+          <div className="mt-5 grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
+            {imageUrls.map(
+              (image, index) => {
+                const isPrimary = index === 0;
+
+                const isSpecificationImage =
+                  specificationImage === image;
+
+                return (
+                  <article
+                    key={image}
+                    className="overflow-hidden rounded-2xl border border-gray-200 bg-white shadow-sm dark:border-gray-800 dark:bg-gray-900"
+                  >
+                    <div className="relative aspect-[4/3] overflow-hidden bg-gray-100">
+                      <img
+                        src={image}
+                        alt={`Service image ${
+                          index + 1
+                        }`}
+                        className="h-full w-full object-cover"
+                      />
+
+                      <div className="absolute left-3 top-3 flex flex-wrap gap-2">
+                        {isPrimary ? (
+                          <span className="rounded-full bg-gray-900 px-2.5 py-1 text-[11px] font-semibold text-white">
+                            Primary
+                          </span>
+                        ) : null}
+
+                        {isSpecificationImage ? (
+                          <span className="rounded-full bg-blue-600 px-2.5 py-1 text-[11px] font-semibold text-white">
+                            Specifications
+                          </span>
+                        ) : null}
+                      </div>
+                    </div>
+
+                    <div className="space-y-2 p-3">
+                      {!isPrimary ? (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            makePrimaryImage(
+                              image
+                            )
+                          }
+                          className="w-full rounded-lg border border-gray-300 px-3 py-2 text-xs font-medium text-gray-700 transition hover:bg-gray-50 dark:border-gray-700 dark:text-gray-300 dark:hover:bg-gray-800"
+                        >
+                          Make Primary
+                        </button>
+                      ) : null}
+
+                      <div className="grid grid-cols-2 gap-2">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setSpecificationImage(
+                              image
+                            )
+                          }
+                          className={`rounded-lg border px-2 py-2 text-[11px] font-medium transition ${
+                            isSpecificationImage
+                              ? "border-blue-500 bg-blue-50 text-blue-700"
+                              : "border-gray-300 text-gray-700 hover:bg-gray-50 dark:border-gray-700 dark:text-gray-300"
+                          }`}
+                        >
+                          Specifications
+                        </button>
+                      </div>
+
+                      <button
+                        type="button"
+                        onClick={() =>
+                          removeImage(image)
+                        }
+                        className="w-full rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs font-medium text-red-700 transition hover:bg-red-100"
+                      >
+                        Remove
+                      </button>
+                    </div>
+                  </article>
+                );
+              }
+            )}
+          </div>
+        ) : (
+          <div className="mt-4 rounded-xl bg-gray-50 px-4 py-4 text-center text-sm text-gray-500 dark:bg-gray-900 dark:text-gray-400">
+            No service images have been uploaded.
+          </div>
+        )}
+      </section>
+
+      <section className="mt-8 border-t border-gray-200 pt-7 dark:border-gray-800">
+        <div className="mb-5 flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+          <div>
+            <h3 className="text-base font-semibold text-gray-900 dark:text-white">
+              Specifications
+            </h3>
+
+            <p className="mt-1 text-sm text-gray-500 dark:text-gray-400">
+              Add structured details that help customers
+              compare the service.
+            </p>
+          </div>
+
+          <button
+            type="button"
+            onClick={addSpecificationRow}
+            className="inline-flex items-center justify-center rounded-full border border-gray-300 bg-white px-4 py-2.5 text-xs font-medium text-gray-700 shadow-sm transition hover:bg-gray-50 dark:border-gray-700 dark:bg-gray-900 dark:text-gray-300"
+          >
+            Add Specification
+          </button>
+        </div>
+
+        <div className="space-y-3">
+          {specifications.map((row, index) => (
+            <div
+              key={row.id}
+              className="grid grid-cols-1 gap-3 rounded-xl bg-gray-50 p-4 dark:bg-gray-900 md:grid-cols-[44px_1fr_1fr_auto] md:items-center"
+            >
+              <div className="flex h-10 w-10 items-center justify-center rounded-lg bg-white text-sm font-semibold text-gray-500 shadow-sm dark:bg-gray-800">
+                {index + 1}
+              </div>
+
+              <input
+                type="text"
+                value={row.label}
+                onChange={(event) =>
+                  updateSpecification(
+                    row.id,
+                    "label",
+                    event.target.value
+                  )
+                }
+                placeholder="Specification name"
+                className={inputClassName}
+              />
+
+              <input
+                type="text"
+                value={row.value}
+                onChange={(event) =>
+                  updateSpecification(
+                    row.id,
+                    "value",
+                    event.target.value
+                  )
+                }
+                placeholder="Specification value"
+                className={inputClassName}
+              />
+
+              <button
+                type="button"
+                onClick={() =>
+                  removeSpecificationRow(
+                    row.id
+                  )
+                }
+                className="h-11 rounded-lg border border-red-200 bg-red-50 px-4 text-xs font-medium text-red-700 transition hover:bg-red-100"
+              >
+                Remove
+              </button>
+            </div>
+          ))}
+        </div>
+
+        <div className="mt-5">
+          <div className="rounded-xl bg-gray-50 p-4 dark:bg-gray-900">
+            <p className="text-sm font-medium text-gray-900 dark:text-white">
+              Specifications Image
+            </p>
+
+            <p className="mt-1 text-xs text-gray-500 dark:text-gray-400">
+              Select an uploaded image using the
+              Specifications button.
+            </p>
+
+            {specificationImage ? (
+              <div className="mt-4 flex items-center gap-4">
+                <img
+                  src={specificationImage}
+                  alt="Selected specifications"
+                  className="h-20 w-20 rounded-xl border border-gray-200 bg-white object-cover dark:border-gray-700"
+                />
 
                 <button
                   type="button"
-                  onClick={addSpecificationRow}
-                  className="rounded-full border border-black px-4 py-2 text-xs font-semibold text-black"
+                  onClick={() =>
+                    setSpecificationImage("")
+                  }
+                  className="rounded-full border border-gray-300 bg-white px-4 py-2 text-xs font-medium text-gray-700 transition hover:bg-gray-100 dark:border-gray-700 dark:bg-gray-800 dark:text-gray-300"
                 >
-                  Add Specification
+                  Clear Selection
                 </button>
               </div>
+            ) : (
+              <p className="mt-3 text-sm text-gray-400">
+                No image selected.
+              </p>
+            )}
+          </div>
+        </div>
+      </section>
 
-              <div className="space-y-3">
-                {specifications.map((row) => (
-                  <div
-                    key={row.id}
-                    className="grid grid-cols-1 gap-3 rounded-2xl border border-gray-200 bg-white p-4 md:grid-cols-[1fr_1fr_auto]"
-                  >
-                    <input
-                      type="text"
-                      value={row.label}
-                      onChange={(event) =>
-                        updateSpecification(row.id, "label", event.target.value)
-                      }
-                      placeholder="Example: Duration"
-                      className="rounded-full border border-gray-200 px-4 py-3 text-sm outline-none focus:border-black"
-                    />
+      <section className="mt-8 border-t border-gray-200 pt-7 dark:border-gray-800">
+        <div className="mb-5">
+          <h3 className="text-base font-semibold text-gray-900 dark:text-white">
+            Policies
+          </h3>
 
-                    <input
-                      type="text"
-                      value={row.value}
-                      onChange={(event) =>
-                        updateSpecification(row.id, "value", event.target.value)
-                      }
-                      placeholder="Example: 60 Minutes"
-                      className="rounded-full border border-gray-200 px-4 py-3 text-sm outline-none focus:border-black"
-                    />
+          <p className="mt-1 text-sm text-gray-500 dark:text-gray-400">
+            Update customer-facing exchange, cancellation and refund policies.
+          </p>
+        </div>
 
-                    <button
-                      type="button"
-                      onClick={() => removeSpecificationRow(row.id)}
-                      className="rounded-full border border-red-200 px-4 py-3 text-xs font-semibold text-red-600"
-                    >
-                      Remove
-                    </button>
-                  </div>
-                ))}
-              </div>
+        <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
+          <div>
+            <label
+              htmlFor="exchangePolicy"
+              className={labelClassName}
+            >
+              Exchange, Rescheduling or Cancellation
+              Policy
+            </label>
+
+            <textarea
+              id="exchangePolicy"
+              rows={6}
+              value={exchangePolicy}
+              onChange={(event) =>
+                setExchangePolicy(
+                  event.target.value
+                )
+              }
+              maxLength={contentLimits.exchangePolicy}
+              placeholder="Explain when customers can reschedule, exchange or cancel this service."
+              className={textareaClassName}
+            />
+
+            <div className="mt-1 flex items-center justify-between gap-3 text-xs text-gray-400">
+              <span>Maximum {contentLimits.exchangePolicy} characters.</span>
+              <span>{exchangePolicy.length}/{contentLimits.exchangePolicy}</span>
             </div>
+          </div>
 
-            <div>
-              <label className="mb-2 block text-sm font-medium">
-                Specification Image URL
-              </label>
+          <div>
+            <label
+              htmlFor="refundPolicy"
+              className={labelClassName}
+            >
+              Refund Policy
+            </label>
 
-              <input
-                type="text"
-                value={specificationImage}
-                onChange={(event) => setSpecificationImage(event.target.value)}
-                placeholder="Paste a specification image URL or select one from the uploaded images"
-                className="w-full rounded-full border border-gray-200 bg-white px-5 py-3 text-sm outline-none focus:border-black"
-              />
+            <textarea
+              id="refundPolicy"
+              rows={6}
+              value={refundPolicy}
+              onChange={(event) =>
+                setRefundPolicy(
+                  event.target.value
+                )
+              }
+              maxLength={contentLimits.refundPolicy}
+              placeholder="Explain refund eligibility, timeframes and exclusions."
+              className={textareaClassName}
+            />
 
-              {specificationImage ? (
-                <div className="mt-4 w-40 overflow-hidden rounded-2xl border border-gray-200 bg-white">
-                  <div className="aspect-square overflow-hidden bg-gray-100">
-                    <img
-                      src={specificationImage}
-                      alt="Specification preview"
-                      className="h-full w-full object-cover"
-                    />
-                  </div>
-
-                  <button
-                    type="button"
-                    onClick={() => setSpecificationImage("")}
-                    className="w-full bg-white px-3 py-2 text-xs text-red-600 underline"
-                  >
-                    Clear Specification Image
-                  </button>
-                </div>
-              ) : null}
-            </div>
-
-            <div>
-              <label className="mb-2 block text-sm font-medium">
-                Exchange Policy
-              </label>
-
-              <textarea
-                value={exchangePolicy}
-                onChange={(event) => setExchangePolicy(event.target.value)}
-                placeholder="Write the exchange, rescheduling, or cancellation policy for this service."
-                className="min-h-[120px] w-full rounded-2xl border border-gray-200 bg-white px-5 py-4 text-sm outline-none focus:border-black"
-              />
-            </div>
-
-            <div>
-              <label className="mb-2 block text-sm font-medium">
-                Refund Policy
-              </label>
-
-              <textarea
-                value={refundPolicy}
-                onChange={(event) => setRefundPolicy(event.target.value)}
-                placeholder="Write the refund policy for this service."
-                className="min-h-[120px] w-full rounded-2xl border border-gray-200 bg-white px-5 py-4 text-sm outline-none focus:border-black"
-              />
-            </div>
-
-            <div>
-              <label className="mb-2 block text-sm font-medium">
-                About the Brand
-              </label>
-
-              <textarea
-                value={aboutBrand}
-                onChange={(event) => setAboutBrand(event.target.value)}
-                placeholder="Write about the brand, vendor, or service quality."
-                className="min-h-[140px] w-full rounded-2xl border border-gray-200 bg-white px-5 py-4 text-sm outline-none focus:border-black"
-              />
-            </div>
-
-            <div>
-              <label className="mb-2 block text-sm font-medium">
-                Brand Image URL
-              </label>
-
-              <input
-                type="text"
-                value={brandImage}
-                onChange={(event) => setBrandImage(event.target.value)}
-                placeholder="Paste a brand image URL or select one from the uploaded images"
-                className="w-full rounded-full border border-gray-200 bg-white px-5 py-3 text-sm outline-none focus:border-black"
-              />
-
-              {brandImage ? (
-                <div className="mt-4 w-40 overflow-hidden rounded-2xl border border-gray-200 bg-white">
-                  <div className="aspect-square overflow-hidden bg-gray-100">
-                    <img
-                      src={brandImage}
-                      alt="Brand preview"
-                      className="h-full w-full object-cover"
-                    />
-                  </div>
-
-                  <button
-                    type="button"
-                    onClick={() => setBrandImage("")}
-                    className="w-full bg-white px-3 py-2 text-xs text-red-600 underline"
-                  >
-                    Clear Brand Image
-                  </button>
-                </div>
-              ) : null}
+            <div className="mt-1 flex items-center justify-between gap-3 text-xs text-gray-400">
+              <span>Maximum {contentLimits.refundPolicy} characters.</span>
+              <span>{refundPolicy.length}/{contentLimits.refundPolicy}</span>
             </div>
           </div>
         </div>
+      </section>
+
+      <div className="mt-8 flex flex-col-reverse gap-3 border-t border-gray-200 pt-5 dark:border-gray-800 sm:flex-row sm:items-center sm:justify-between">
+        <Link
+          href="/vendor/services"
+          className="inline-flex items-center justify-center rounded-full border border-gray-300 bg-white px-5 py-2.5 text-sm font-medium text-gray-700 shadow-sm transition hover:bg-gray-50 dark:border-gray-700 dark:bg-gray-800 dark:text-gray-300"
+        >
+          Cancel
+        </Link>
 
         <button
           type="submit"
           disabled={loading || uploadingImages || categories.length === 0}
-          className="w-full rounded-full bg-black py-4 text-sm font-semibold text-white disabled:cursor-not-allowed disabled:opacity-60"
+          className="inline-flex min-w-[170px] items-center justify-center rounded-full bg-gray-900 px-5 py-2.5 text-sm font-medium text-white transition hover:bg-gray-800 disabled:cursor-not-allowed disabled:opacity-60 dark:bg-white dark:text-gray-900"
         >
-          {loading ? "Updating Service..." : "Update Service"}
+          {loading
+            ? "Saving Changes..."
+            : "Save Changes"}
         </button>
-      </form>
-    </div>
+      </div>
+    </form>
   );
 }

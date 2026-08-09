@@ -2,8 +2,10 @@ import { Prisma } from "@prisma/client";
 import { NextResponse } from "next/server";
 import { getCurrentUser } from "../../../../../lib/auth";
 import { prisma } from "../../../../../lib/prisma";
+import { getContentLimits } from "@/lib/content-limits-server";
 
 type ProductStatusInput = "DRAFT" | "ACTIVE" | "INACTIVE" | "OUT_OF_STOCK";
+
 
 type SpecificationItem = {
   label: string;
@@ -227,15 +229,18 @@ function parseProductVariants(
       const title = String(row.title || "").trim();
       const sku = parseOptionalText(row.sku);
       const options = parseVariantOptions(row.options);
-      const price = Number(row.price || 0);
+      const price = Number(row.price);
       const variantCurrency =
         String(row.currency || currency || "AED").trim().toUpperCase() || "AED";
-      const stock = Math.max(0, Number(row.stock || 0));
+      const parsedStock = Number(row.stock ?? 0);
+      const stock = Number.isFinite(parsedStock)
+        ? Math.max(0, Math.floor(parsedStock))
+        : 0;
       const image = parseOptionalText(row.image);
       const isActive = parseBoolean(row.isActive, true);
       const isDefault = parseBoolean(row.isDefault, false);
 
-      if (!title || price <= 0) {
+      if (!title || !Number.isFinite(price) || price <= 0) {
         return null;
       }
 
@@ -409,7 +414,7 @@ export async function PUT(request: Request, context: RouteContext) {
     const { vendor, response } = await getApprovedVendor(user.id);
 
     if (response || !vendor) {
-      return response!;
+      return response;
     }
 
     const { id } = await context.params;
@@ -428,14 +433,19 @@ export async function PUT(request: Request, context: RouteContext) {
       );
     }
 
+    const contentLimits = await getContentLimits();
     const body = await request.json();
 
     const title = String(body.title || "").trim();
     const categoryId = String(body.categoryId || "").trim();
     const description = parseOptionalText(body.description);
-    const price = Number(body.price || 0);
-    const currency = String(body.currency || "AED").trim().toUpperCase() || "AED";
-    const stock = Math.max(0, Number(body.stock || 0));
+    const price = Number(body.price);
+    const currency =
+      String(body.currency || "AED").trim().toUpperCase() || "AED";
+    const parsedStock = Number(body.stock ?? 0);
+    const stock = Number.isFinite(parsedStock)
+      ? Math.max(0, Math.floor(parsedStock))
+      : 0;
     const status = String(body.status || "DRAFT").toUpperCase();
     const images = parseImages(body.images);
 
@@ -453,9 +463,45 @@ export async function PUT(request: Request, context: RouteContext) {
     const parsedVariants = parseProductVariants(body.variants, currency);
     const variants = normalizeDefaultVariant(parsedVariants);
 
-    if (!title || !categoryId || price <= 0) {
+    if (!title || !categoryId || !Number.isFinite(price) || price <= 0) {
       return NextResponse.json(
-        { message: "Title, category and valid price are required." },
+        { message: "Title, category and a valid price are required." },
+        { status: 400 }
+      );
+    }
+
+    if (
+      description &&
+      description.length > contentLimits.description
+    ) {
+      return NextResponse.json(
+        {
+          message: `Product description cannot exceed ${contentLimits.description} characters.`,
+        },
+        { status: 400 }
+      );
+    }
+
+    if (
+      exchangePolicy &&
+      exchangePolicy.length > contentLimits.exchangePolicy
+    ) {
+      return NextResponse.json(
+        {
+          message: `Product exchange policy cannot exceed ${contentLimits.exchangePolicy} characters.`,
+        },
+        { status: 400 }
+      );
+    }
+
+    if (
+      refundPolicy &&
+      refundPolicy.length > contentLimits.refundPolicy
+    ) {
+      return NextResponse.json(
+        {
+          message: `Product refund policy cannot exceed ${contentLimits.refundPolicy} characters.`,
+        },
         { status: 400 }
       );
     }
@@ -577,8 +623,7 @@ export async function PUT(request: Request, context: RouteContext) {
     return NextResponse.json(
       {
         success: false,
-        message:
-          error instanceof Error ? error.message : "Something went wrong.",
+        message: "Unable to update the product at this time.",
       },
       { status: 500 }
     );
@@ -606,7 +651,7 @@ export async function PATCH(request: Request, context: RouteContext) {
     const { vendor, response } = await getApprovedVendor(user.id);
 
     if (response || !vendor) {
-      return response!;
+      return response;
     }
 
     const { id } = await context.params;
@@ -660,8 +705,7 @@ export async function PATCH(request: Request, context: RouteContext) {
     return NextResponse.json(
       {
         success: false,
-        message:
-          error instanceof Error ? error.message : "Something went wrong.",
+        message: "Unable to change the product status at this time.",
       },
       { status: 500 }
     );

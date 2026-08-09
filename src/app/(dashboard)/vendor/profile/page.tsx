@@ -7,6 +7,7 @@ import { redirect } from "next/navigation";
 import VendorProfileLicenseExpiryDateInput from "@/components/vendor/VendorProfileLicenseExpiryDateInput";
 import { getCurrentUser } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
+import { getVendorProfileCompletion } from "@/lib/vendor-profile-completion";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -17,6 +18,7 @@ type PageProps = {
   searchParams?: Promise<{
     updated?: string;
     error?: string;
+    onboarding?: string;
   }>;
 };
 
@@ -123,6 +125,18 @@ function parseDateInput(value: FormDataEntryValue | null) {
   return parsedDate;
 }
 
+function getProfileErrorPath(error: string, onboarding: boolean) {
+  const searchParams = new URLSearchParams({
+    error,
+  });
+
+  if (onboarding) {
+    searchParams.set("onboarding", "1");
+  }
+
+  return `/vendor/profile?${searchParams.toString()}`;
+}
+
 async function saveLicenseFile(file: File, vendorId: string) {
   const uploadDirectory = path.join(
     process.cwd(),
@@ -160,6 +174,8 @@ async function updateVendorProfile(formData: FormData) {
     redirect(getDashboardPath(user.role));
   }
 
+  const completeOnboarding = formData.get("completeOnboarding") === "1";
+
   const vendor = await prisma.vendorProfile.findUnique({
     where: {
       userId: user.id,
@@ -167,6 +183,7 @@ async function updateVendorProfile(formData: FormData) {
     select: {
       id: true,
       businessName: true,
+      licenseFile: true,
     },
   });
 
@@ -192,8 +209,15 @@ async function updateVendorProfile(formData: FormData) {
   const licenseExpiry = parseDateInput(formData.get("licenseExpiry"));
   const removeLicenseFile = formData.get("removeLicenseFile") === "on";
 
+  /*
+   * businessName is required by the Prisma schema.
+   * This explicit guard narrows its TypeScript type from
+   * string | null to string before the database update.
+   */
   if (!businessName) {
-    redirect("/vendor/profile?error=business-name-required");
+    redirect(
+      getProfileErrorPath("business-name-required", completeOnboarding)
+    );
   }
 
   const licenseFileInput = formData.get("licenseFile");
@@ -202,17 +226,53 @@ async function updateVendorProfile(formData: FormData) {
       ? licenseFileInput
       : null;
 
-  let licenseFilePath: string | null = null;
-
   if (licenseFile) {
     if (licenseFile.type !== "application/pdf") {
-      redirect("/vendor/profile?error=invalid-license-file");
+      redirect(
+        getProfileErrorPath("invalid-license-file", completeOnboarding)
+      );
     }
 
     if (licenseFile.size > MAX_LICENSE_FILE_SIZE) {
-      redirect("/vendor/profile?error=license-file-too-large");
+      redirect(
+        getProfileErrorPath("license-file-too-large", completeOnboarding)
+      );
     }
+  }
 
+  const effectiveLicenseFile = licenseFile
+    ? "new-license-upload"
+    : removeLicenseFile
+      ? null
+      : vendor.licenseFile;
+
+  const profileCompletion = getVendorProfileCompletion({
+    businessName,
+    ownerName,
+    businessPhone: phone,
+    brandName,
+    companyName,
+    branchName,
+    city,
+    state,
+    country,
+    zipCode,
+    addressLine1,
+    address,
+    description,
+    businessLicense: effectiveLicenseFile,
+    licenseExpiryDate: licenseExpiry,
+  });
+
+  if (!profileCompletion.isComplete) {
+    redirect(
+      getProfileErrorPath("profile-incomplete", completeOnboarding)
+    );
+  }
+
+  let licenseFilePath: string | null = null;
+
+  if (licenseFile) {
     licenseFilePath = await saveLicenseFile(licenseFile, vendor.id);
   }
 
@@ -252,20 +312,24 @@ async function updateVendorProfile(formData: FormData) {
       },
     });
 
-    if (ownerName) {
-      await tx.user.update({
-        where: {
-          id: user.id,
-        },
-        data: {
-          name: ownerName,
-        },
-      });
-    }
+    await tx.user.update({
+      where: {
+        id: user.id,
+      },
+      data: {
+        name: ownerName!,
+      },
+    });
   });
 
+  revalidatePath("/vendor", "layout");
   revalidatePath("/vendor/profile");
   revalidatePath("/vendor/dashboard");
+
+  if (completeOnboarding) {
+    redirect("/vendor/dashboard?profileCompleted=1");
+  }
+
   redirect("/vendor/profile?updated=1");
 }
 
@@ -288,6 +352,8 @@ export default async function VendorProfilePage({ searchParams }: PageProps) {
     resolvedSearchParams.error === "invalid-license-file";
   const hasLargeLicenseFileError =
     resolvedSearchParams.error === "license-file-too-large";
+  const hasIncompleteProfileError =
+    resolvedSearchParams.error === "profile-incomplete";
 
   const vendor = await prisma.vendorProfile.findUnique({
     where: {
@@ -307,6 +373,28 @@ export default async function VendorProfilePage({ searchParams }: PageProps) {
     redirect("/vendor/dashboard");
   }
 
+  const profileCompletion = getVendorProfileCompletion({
+    businessName: vendor.businessName,
+    ownerName: vendor.user.name,
+    businessPhone: vendor.phone,
+    brandName: vendor.brandName,
+    companyName: vendor.companyName,
+    branchName: vendor.branchName,
+    city: vendor.city,
+    state: vendor.state,
+    country: vendor.country,
+    zipCode: vendor.zipCode,
+    addressLine1: vendor.addressLine1,
+    address: vendor.address,
+    description: vendor.description,
+    businessLicense: vendor.licenseFile,
+    licenseExpiryDate: vendor.licenseExpiry,
+  });
+
+  const isOnboarding =
+    resolvedSearchParams.onboarding === "1" ||
+    !profileCompletion.isComplete;
+
   return (
     <div>
       <div className="mb-6 flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
@@ -321,13 +409,68 @@ export default async function VendorProfilePage({ searchParams }: PageProps) {
           </p>
         </div>
 
-        <Link
-          href="/vendor/dashboard"
-          className="rounded-lg border border-gray-200 px-4 py-2.5 text-sm font-medium text-gray-700 hover:bg-gray-50 dark:border-gray-800 dark:text-gray-300 dark:hover:bg-white/[0.03]"
-        >
-          Back
-        </Link>
+        {profileCompletion.isComplete ? (
+          <Link
+            href="/vendor/dashboard"
+            className="rounded-lg border border-gray-200 px-4 py-2.5 text-sm font-medium text-gray-700 hover:bg-gray-50 dark:border-gray-800 dark:text-gray-300 dark:hover:bg-white/[0.03]"
+          >
+            Back
+          </Link>
+        ) : null}
       </div>
+
+      {!profileCompletion.isComplete ? (
+        <div className="mb-5 rounded-2xl border border-amber-200 bg-amber-50 p-5 text-amber-900 dark:border-amber-900/50 dark:bg-amber-950/30 dark:text-amber-100">
+          <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
+            <div>
+              <h2 className="font-heading text-lg">
+                Complete Your Vendor Profile
+              </h2>
+
+              <p className="mt-1 text-sm leading-6">
+                Your vendor account setup is incomplete. Complete every
+                mandatory field below before accessing the vendor dashboard
+                and other vendor features.
+              </p>
+            </div>
+
+            <div className="shrink-0 rounded-xl border border-amber-200 bg-white/70 px-4 py-3 text-center dark:border-amber-900/50 dark:bg-black/20">
+              <p className="text-xs font-semibold uppercase tracking-wide">
+                Profile Completion
+              </p>
+              <p className="mt-1 text-2xl font-bold">
+                {profileCompletion.completionPercentage}%
+              </p>
+            </div>
+          </div>
+
+          <div className="mt-4 h-2 overflow-hidden rounded-full bg-amber-100 dark:bg-amber-950">
+            <div
+              className="h-full rounded-full bg-amber-500 transition-all"
+              style={{
+                width: `${profileCompletion.completionPercentage}%`,
+              }}
+            />
+          </div>
+
+          <div className="mt-4">
+            <p className="text-sm font-semibold">
+              Mandatory information still required:
+            </p>
+
+            <div className="mt-2 flex flex-wrap gap-2">
+              {profileCompletion.missingFields.map((field) => (
+                <span
+                  key={field}
+                  className="rounded-full border border-amber-200 bg-white/70 px-3 py-1 text-xs font-medium dark:border-amber-900/50 dark:bg-black/20"
+                >
+                  {field}
+                </span>
+              ))}
+            </div>
+          </div>
+        </div>
+      ) : null}
 
       {isUpdated ? (
         <div className="mb-5 rounded-2xl border border-green-200 bg-green-50 px-4 py-3 text-sm font-medium text-green-700">
@@ -338,6 +481,12 @@ export default async function VendorProfilePage({ searchParams }: PageProps) {
       {hasBusinessNameError ? (
         <div className="mb-5 rounded-2xl border border-red-200 bg-red-50 px-4 py-3 text-sm font-medium text-red-700">
           Store name is required.
+        </div>
+      ) : null}
+
+      {hasIncompleteProfileError ? (
+        <div className="mb-5 rounded-2xl border border-red-200 bg-red-50 px-4 py-3 text-sm font-medium text-red-700">
+          Complete every mandatory profile field before continuing.
         </div>
       ) : null}
 
@@ -388,6 +537,12 @@ export default async function VendorProfilePage({ searchParams }: PageProps) {
         action={updateVendorProfile}
         className="rounded-2xl border border-gray-200 bg-white p-5 shadow-sm dark:border-gray-800 dark:bg-white/[0.03]"
       >
+        <input
+          type="hidden"
+          name="completeOnboarding"
+          value={isOnboarding ? "1" : "0"}
+        />
+
         <div className="grid gap-5 lg:grid-cols-2">
           <div>
             <label
@@ -412,7 +567,7 @@ export default async function VendorProfilePage({ searchParams }: PageProps) {
               htmlFor="ownerName"
               className="mb-2 block text-sm font-medium text-gray-700 dark:text-gray-300"
             >
-              Owner Name
+              Owner Name *
             </label>
 
             <input
@@ -420,6 +575,7 @@ export default async function VendorProfilePage({ searchParams }: PageProps) {
               name="ownerName"
               defaultValue={vendor.user.name || ""}
               placeholder="Enter owner name"
+              required
               className="h-11 w-full rounded-lg border border-gray-200 bg-white px-4 text-sm text-gray-800 outline-none focus:border-brand-500 dark:border-gray-800 dark:bg-gray-950 dark:text-white"
             />
           </div>
@@ -449,7 +605,7 @@ export default async function VendorProfilePage({ searchParams }: PageProps) {
               htmlFor="phone"
               className="mb-2 block text-sm font-medium text-gray-700 dark:text-gray-300"
             >
-              Business Phone
+              Business Phone *
             </label>
 
             <input
@@ -457,6 +613,7 @@ export default async function VendorProfilePage({ searchParams }: PageProps) {
               name="phone"
               defaultValue={vendor.phone || ""}
               placeholder="+91 9876543210"
+              required
               className="h-11 w-full rounded-lg border border-gray-200 bg-white px-4 text-sm text-gray-800 outline-none focus:border-brand-500 dark:border-gray-800 dark:bg-gray-950 dark:text-white"
             />
           </div>
@@ -466,7 +623,7 @@ export default async function VendorProfilePage({ searchParams }: PageProps) {
               htmlFor="brandName"
               className="mb-2 block text-sm font-medium text-gray-700 dark:text-gray-300"
             >
-              Brand Name
+              Brand Name *
             </label>
 
             <input
@@ -474,6 +631,7 @@ export default async function VendorProfilePage({ searchParams }: PageProps) {
               name="brandName"
               defaultValue={vendor.brandName || ""}
               placeholder="Enter brand name"
+              required
               className="h-11 w-full rounded-lg border border-gray-200 bg-white px-4 text-sm text-gray-800 outline-none focus:border-brand-500 dark:border-gray-800 dark:bg-gray-950 dark:text-white"
             />
           </div>
@@ -483,7 +641,7 @@ export default async function VendorProfilePage({ searchParams }: PageProps) {
               htmlFor="companyName"
               className="mb-2 block text-sm font-medium text-gray-700 dark:text-gray-300"
             >
-              Company Name
+              Company Name *
             </label>
 
             <input
@@ -491,6 +649,7 @@ export default async function VendorProfilePage({ searchParams }: PageProps) {
               name="companyName"
               defaultValue={vendor.companyName || ""}
               placeholder="Enter company name"
+              required
               className="h-11 w-full rounded-lg border border-gray-200 bg-white px-4 text-sm text-gray-800 outline-none focus:border-brand-500 dark:border-gray-800 dark:bg-gray-950 dark:text-white"
             />
           </div>
@@ -500,7 +659,7 @@ export default async function VendorProfilePage({ searchParams }: PageProps) {
               htmlFor="branchName"
               className="mb-2 block text-sm font-medium text-gray-700 dark:text-gray-300"
             >
-              Branch Name
+              Branch Name *
             </label>
 
             <input
@@ -508,6 +667,7 @@ export default async function VendorProfilePage({ searchParams }: PageProps) {
               name="branchName"
               defaultValue={vendor.branchName || ""}
               placeholder="Enter branch name"
+              required
               className="h-11 w-full rounded-lg border border-gray-200 bg-white px-4 text-sm text-gray-800 outline-none focus:border-brand-500 dark:border-gray-800 dark:bg-gray-950 dark:text-white"
             />
           </div>
@@ -517,7 +677,7 @@ export default async function VendorProfilePage({ searchParams }: PageProps) {
               htmlFor="website"
               className="mb-2 block text-sm font-medium text-gray-700 dark:text-gray-300"
             >
-              Website
+              Website (Optional)
             </label>
 
             <input
@@ -534,7 +694,7 @@ export default async function VendorProfilePage({ searchParams }: PageProps) {
               htmlFor="city"
               className="mb-2 block text-sm font-medium text-gray-700 dark:text-gray-300"
             >
-              City
+              City *
             </label>
 
             <input
@@ -542,6 +702,7 @@ export default async function VendorProfilePage({ searchParams }: PageProps) {
               name="city"
               defaultValue={vendor.city || ""}
               placeholder="Enter city"
+              required
               className="h-11 w-full rounded-lg border border-gray-200 bg-white px-4 text-sm text-gray-800 outline-none focus:border-brand-500 dark:border-gray-800 dark:bg-gray-950 dark:text-white"
             />
           </div>
@@ -551,7 +712,7 @@ export default async function VendorProfilePage({ searchParams }: PageProps) {
               htmlFor="state"
               className="mb-2 block text-sm font-medium text-gray-700 dark:text-gray-300"
             >
-              State
+              State *
             </label>
 
             <input
@@ -559,6 +720,7 @@ export default async function VendorProfilePage({ searchParams }: PageProps) {
               name="state"
               defaultValue={vendor.state || ""}
               placeholder="Enter state"
+              required
               className="h-11 w-full rounded-lg border border-gray-200 bg-white px-4 text-sm text-gray-800 outline-none focus:border-brand-500 dark:border-gray-800 dark:bg-gray-950 dark:text-white"
             />
           </div>
@@ -568,7 +730,7 @@ export default async function VendorProfilePage({ searchParams }: PageProps) {
               htmlFor="country"
               className="mb-2 block text-sm font-medium text-gray-700 dark:text-gray-300"
             >
-              Country
+              Country *
             </label>
 
             <input
@@ -576,6 +738,7 @@ export default async function VendorProfilePage({ searchParams }: PageProps) {
               name="country"
               defaultValue={vendor.country || ""}
               placeholder="Enter country"
+              required
               className="h-11 w-full rounded-lg border border-gray-200 bg-white px-4 text-sm text-gray-800 outline-none focus:border-brand-500 dark:border-gray-800 dark:bg-gray-950 dark:text-white"
             />
           </div>
@@ -585,7 +748,7 @@ export default async function VendorProfilePage({ searchParams }: PageProps) {
               htmlFor="zipCode"
               className="mb-2 block text-sm font-medium text-gray-700 dark:text-gray-300"
             >
-              ZIP / Postal Code
+              ZIP / Postal Code *
             </label>
 
             <input
@@ -593,6 +756,7 @@ export default async function VendorProfilePage({ searchParams }: PageProps) {
               name="zipCode"
               defaultValue={vendor.zipCode || ""}
               placeholder="Enter ZIP or postal code"
+              required
               className="h-11 w-full rounded-lg border border-gray-200 bg-white px-4 text-sm text-gray-800 outline-none focus:border-brand-500 dark:border-gray-800 dark:bg-gray-950 dark:text-white"
             />
           </div>
@@ -602,7 +766,7 @@ export default async function VendorProfilePage({ searchParams }: PageProps) {
               htmlFor="addressLine1"
               className="mb-2 block text-sm font-medium text-gray-700 dark:text-gray-300"
             >
-              Address Line 1
+              Address Line 1 *
             </label>
 
             <input
@@ -610,6 +774,7 @@ export default async function VendorProfilePage({ searchParams }: PageProps) {
               name="addressLine1"
               defaultValue={vendor.addressLine1 || ""}
               placeholder="Enter address line 1"
+              required
               className="h-11 w-full rounded-lg border border-gray-200 bg-white px-4 text-sm text-gray-800 outline-none focus:border-brand-500 dark:border-gray-800 dark:bg-gray-950 dark:text-white"
             />
           </div>
@@ -619,7 +784,7 @@ export default async function VendorProfilePage({ searchParams }: PageProps) {
               htmlFor="addressLine2"
               className="mb-2 block text-sm font-medium text-gray-700 dark:text-gray-300"
             >
-              Address Line 2
+              Address Line 2 (Optional)
             </label>
 
             <input
@@ -636,7 +801,7 @@ export default async function VendorProfilePage({ searchParams }: PageProps) {
               htmlFor="address"
               className="mb-2 block text-sm font-medium text-gray-700 dark:text-gray-300"
             >
-              Complete Business Address
+              Complete Business Address *
             </label>
 
             <textarea
@@ -645,6 +810,7 @@ export default async function VendorProfilePage({ searchParams }: PageProps) {
               defaultValue={vendor.address || ""}
               placeholder="Enter complete business address"
               rows={4}
+              required
               className="w-full rounded-lg border border-gray-200 bg-white px-4 py-3 text-sm text-gray-800 outline-none focus:border-brand-500 dark:border-gray-800 dark:bg-gray-950 dark:text-white"
             />
           </div>
@@ -654,7 +820,7 @@ export default async function VendorProfilePage({ searchParams }: PageProps) {
               htmlFor="description"
               className="mb-2 block text-sm font-medium text-gray-700 dark:text-gray-300"
             >
-              Store Description
+              Store Description *
             </label>
 
             <textarea
@@ -663,6 +829,7 @@ export default async function VendorProfilePage({ searchParams }: PageProps) {
               defaultValue={vendor.description || ""}
               placeholder="Write a short professional description about your store"
               rows={4}
+              required
               className="w-full rounded-lg border border-gray-200 bg-white px-4 py-3 text-sm text-gray-800 outline-none focus:border-brand-500 dark:border-gray-800 dark:bg-gray-950 dark:text-white"
             />
           </div>
@@ -671,7 +838,7 @@ export default async function VendorProfilePage({ searchParams }: PageProps) {
             <div className="rounded-2xl border border-gray-200 bg-white p-5 shadow-sm dark:border-gray-800 dark:bg-white/[0.03]">
               <div className="mb-5">
                 <h2 className="font-heading text-lg text-gray-900 dark:text-white">
-                  Business License Document
+                  Business License Document *
                 </h2>
 
                 <p className="mt-1 text-sm text-gray-500 dark:text-gray-400">
@@ -726,6 +893,7 @@ export default async function VendorProfilePage({ searchParams }: PageProps) {
                     name="licenseFile"
                     type="file"
                     accept="application/pdf,.pdf"
+                    required={!vendor.licenseFile}
                     className="h-11 w-full rounded-lg border border-gray-200 bg-white px-4 py-2 text-sm text-gray-800 outline-none focus:border-brand-500 dark:border-gray-800 dark:bg-gray-950 dark:text-white"
                   />
 
@@ -740,7 +908,7 @@ export default async function VendorProfilePage({ searchParams }: PageProps) {
                     htmlFor="licenseExpiry"
                     className="mb-2 block text-sm font-medium text-gray-700 dark:text-gray-300"
                   >
-                    License Expiry Date
+                    License Expiry Date *
                   </label>
 
                   <VendorProfileLicenseExpiryDateInput
@@ -757,15 +925,17 @@ export default async function VendorProfilePage({ searchParams }: PageProps) {
             type="submit"
             className="rounded-lg bg-black px-5 py-2.5 text-sm font-semibold text-white hover:bg-black"
           >
-            Update Profile
+            {isOnboarding ? "Complete Profile" : "Update Profile"}
           </button>
 
-          <Link
-            href="/vendor/dashboard"
-            className="rounded-lg border border-gray-200 px-5 py-2.5 text-sm font-semibold text-gray-700 hover:bg-gray-50 dark:border-gray-800 dark:text-gray-300"
-          >
-            Cancel
-          </Link>
+          {profileCompletion.isComplete ? (
+            <Link
+              href="/vendor/dashboard"
+              className="rounded-lg border border-gray-200 px-5 py-2.5 text-sm font-semibold text-gray-700 hover:bg-gray-50 dark:border-gray-800 dark:text-gray-300"
+            >
+              Cancel
+            </Link>
+          ) : null}
         </div>
       </form>
     </div>

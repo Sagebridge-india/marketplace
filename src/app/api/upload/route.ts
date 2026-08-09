@@ -1,52 +1,100 @@
-import { NextResponse } from "next/server";
+import { randomUUID } from "crypto";
 import { mkdir, writeFile } from "fs/promises";
 import path from "path";
-import { randomUUID } from "crypto";
-import { getCurrentUser } from "@/lib/auth";
 
+import { NextResponse } from "next/server";
+
+import { getCurrentUser } from "@/lib/auth";
+import { prisma } from "@/lib/prisma";
+
+export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
 
-const MAX_IMAGE_FILE_SIZE = 10 * 1024 * 1024; // 10MB
-const MAX_LICENSE_FILE_SIZE = 5 * 1024 * 1024; // 5MB
+const IMAGE_UPLOAD_SIZE_SETTING_KEY =
+  "maxImageUploadSizeMb";
 
-const allowedImageMimeTypes = [
+const DEFAULT_MAX_IMAGE_UPLOAD_SIZE_MB = 5;
+const MIN_MAX_IMAGE_UPLOAD_SIZE_MB = 1;
+const MAX_MAX_IMAGE_UPLOAD_SIZE_MB = 50;
+
+const MAX_LICENSE_FILE_SIZE_BYTES =
+  5 * 1024 * 1024;
+
+const ALLOWED_IMAGE_MIME_TYPES = new Set([
   "image/jpeg",
   "image/jpg",
   "image/png",
   "image/webp",
   "image/gif",
   "image/avif",
-];
+]);
 
-const allowedImageExtensions = [
+const ALLOWED_IMAGE_EXTENSIONS = new Set([
   ".jpg",
   ".jpeg",
   ".png",
   ".webp",
   ".gif",
   ".avif",
-];
+]);
 
-function getCleanString(value: FormDataEntryValue | null) {
-  if (typeof value !== "string") {
-    return "";
-  }
+type UploadResult = {
+  success: boolean;
+  status: number;
+  message: string;
+  urls: string[];
+};
 
-  return value.trim();
+function cleanString(value: FormDataEntryValue | null) {
+  return typeof value === "string"
+    ? value.trim()
+    : "";
 }
 
-function getSafeImageExtension(fileName: string, mimeType: string) {
-  const originalExtension = path.extname(fileName).toLowerCase();
+function formatMegabytes(value: number) {
+  return Number.isInteger(value)
+    ? String(value)
+    : value.toFixed(2).replace(/\.?0+$/, "");
+}
 
-  if (allowedImageExtensions.includes(originalExtension)) {
+function getSafeImageExtension(
+  fileName: string,
+  mimeType: string
+) {
+  const originalExtension = path
+    .extname(fileName)
+    .toLowerCase();
+
+  if (
+    ALLOWED_IMAGE_EXTENSIONS.has(
+      originalExtension
+    )
+  ) {
     return originalExtension;
   }
 
-  if (mimeType === "image/jpeg" || mimeType === "image/jpg") return ".jpg";
-  if (mimeType === "image/png") return ".png";
-  if (mimeType === "image/webp") return ".webp";
-  if (mimeType === "image/gif") return ".gif";
-  if (mimeType === "image/avif") return ".avif";
+  if (
+    mimeType === "image/jpeg" ||
+    mimeType === "image/jpg"
+  ) {
+    return ".jpg";
+  }
+
+  if (mimeType === "image/png") {
+    return ".png";
+  }
+
+  if (mimeType === "image/webp") {
+    return ".webp";
+  }
+
+  if (mimeType === "image/gif") {
+    return ".gif";
+  }
+
+  if (mimeType === "image/avif") {
+    return ".avif";
+  }
 
   return "";
 }
@@ -54,45 +102,182 @@ function getSafeImageExtension(fileName: string, mimeType: string) {
 function isPdfFile(file: File) {
   const fileName = file.name || "";
   const fileType = file.type || "";
-  const extension = path.extname(fileName).toLowerCase();
+  const extension = path
+    .extname(fileName)
+    .toLowerCase();
 
   return (
     extension === ".pdf" &&
     (fileType === "application/pdf" ||
-      fileType === "application/octet-stream" ||
+      fileType ===
+        "application/octet-stream" ||
       fileType === "")
   );
 }
 
-function isVendorLicenseUpload(formData: FormData, files: File[]) {
-  const purpose = getCleanString(formData.get("purpose")).toLowerCase();
-  const uploadType = getCleanString(formData.get("uploadType")).toLowerCase();
-  const folder = getCleanString(formData.get("folder")).toLowerCase();
+function isVendorLicenseUpload(
+  formData: FormData
+) {
+  const purpose = cleanString(
+    formData.get("purpose")
+  ).toLowerCase();
 
-  const licenseFiles = formData
+  const uploadType = cleanString(
+    formData.get("uploadType")
+  ).toLowerCase();
+
+  const folder = cleanString(
+    formData.get("folder")
+  ).toLowerCase();
+
+  const hasLicenseFileField = formData
     .getAll("licenseFile")
-    .filter((item) => typeof item !== "string");
+    .some(
+      (item) => typeof item !== "string"
+    );
 
-  if (
+  return (
     purpose === "vendor-license" ||
     purpose === "license" ||
     uploadType === "vendor-license" ||
     uploadType === "license" ||
     folder === "vendor-license" ||
-    folder === "licenses"
-  ) {
-    return true;
-  }
-
-  if (licenseFiles.length > 0) {
-    return true;
-  }
-
-  return files.some((file) => isPdfFile(file));
+    folder === "licenses" ||
+    hasLicenseFileField
+  );
 }
 
-async function saveVendorLicenseFiles(files: File[]) {
-  const uploadDir = path.join(
+function getImageUploadFolder(
+  formData: FormData
+) {
+  const requestedFolder = (
+    cleanString(formData.get("folder")) ||
+    cleanString(formData.get("purpose")) ||
+    cleanString(formData.get("uploadType"))
+  ).toLowerCase();
+
+  const folderMap: Record<string, string> = {
+    product: "products",
+    products: "products",
+    service: "services",
+    services: "services",
+    restaurant: "restaurants",
+    restaurants: "restaurants",
+    "restaurant-menu": "restaurant-menu-items",
+    "restaurant-menu-item":
+      "restaurant-menu-items",
+    "restaurant-menu-items":
+      "restaurant-menu-items",
+    menu: "restaurant-menu-items",
+    category: "categories",
+    categories: "categories",
+    "service-provider":
+      "service-providers",
+    "service-providers":
+      "service-providers",
+    provider: "service-providers",
+    providers: "service-providers",
+  };
+
+  return folderMap[requestedFolder] || "images";
+}
+
+function collectUploadedFiles(
+  formData: FormData
+) {
+  return [
+    ...formData.getAll("files"),
+    ...formData.getAll("file"),
+    ...formData.getAll("image"),
+    ...formData.getAll("licenseFile"),
+  ].filter(
+    (item): item is File =>
+      typeof item !== "string"
+  );
+}
+
+async function getMaximumImageUploadSize() {
+  try {
+    const setting =
+      await prisma.setting.findUnique({
+        where: {
+          key: IMAGE_UPLOAD_SIZE_SETTING_KEY,
+        },
+        select: {
+          value: true,
+        },
+      });
+
+    if (!setting) {
+      return DEFAULT_MAX_IMAGE_UPLOAD_SIZE_MB;
+    }
+
+    const configuredValue = Number(
+      setting.value
+    );
+
+    if (
+      !Number.isFinite(configuredValue) ||
+      configuredValue <
+        MIN_MAX_IMAGE_UPLOAD_SIZE_MB ||
+      configuredValue >
+        MAX_MAX_IMAGE_UPLOAD_SIZE_MB
+    ) {
+      console.warn(
+        "INVALID_IMAGE_UPLOAD_SIZE_SETTING",
+        {
+          key: IMAGE_UPLOAD_SIZE_SETTING_KEY,
+          value: setting.value,
+          fallback:
+            DEFAULT_MAX_IMAGE_UPLOAD_SIZE_MB,
+        }
+      );
+
+      return DEFAULT_MAX_IMAGE_UPLOAD_SIZE_MB;
+    }
+
+    return configuredValue;
+  } catch (error) {
+    console.error(
+      "READ_IMAGE_UPLOAD_SIZE_SETTING_ERROR",
+      error
+    );
+
+    return DEFAULT_MAX_IMAGE_UPLOAD_SIZE_MB;
+  }
+}
+
+async function saveVendorLicenseFiles(
+  files: File[]
+): Promise<UploadResult> {
+  for (const file of files) {
+    const fileName =
+      file.name || "vendor-license.pdf";
+
+    if (!isPdfFile(file)) {
+      return {
+        success: false,
+        status: 400,
+        message:
+          "Unsupported license document type. Upload a valid PDF document.",
+        urls: [],
+      };
+    }
+
+    if (
+      file.size >
+      MAX_LICENSE_FILE_SIZE_BYTES
+    ) {
+      return {
+        success: false,
+        status: 400,
+        message: `License document "${fileName}" exceeds the maximum allowed size of 5 MB.`,
+        urls: [],
+      };
+    }
+  }
+
+  const uploadDirectory = path.join(
     process.cwd(),
     "public",
     "uploads",
@@ -100,152 +285,193 @@ async function saveVendorLicenseFiles(files: File[]) {
     "licenses"
   );
 
-  await mkdir(uploadDir, { recursive: true });
+  await mkdir(uploadDirectory, {
+    recursive: true,
+  });
 
   const uploadedUrls: string[] = [];
 
   for (const file of files) {
-    const fileName = file.name || "vendor-license.pdf";
-    const fileSize = file.size || 0;
-
-    if (!isPdfFile(file)) {
-      return {
-        success: false,
-        status: 400,
-        message:
-          "Unsupported license document type. Please upload a valid PDF file.",
-        urls: [],
-      };
-    }
-
-    if (fileSize > MAX_LICENSE_FILE_SIZE) {
-      return {
-        success: false,
-        status: 400,
-        message: `License document "${fileName}" is too large. Maximum allowed size is 5MB.`,
-        urls: [],
-      };
-    }
-
     const uniqueFileName = `vendor-license-${randomUUID()}.pdf`;
-    const filePath = path.join(uploadDir, uniqueFileName);
+
+    const filePath = path.join(
+      uploadDirectory,
+      uniqueFileName
+    );
 
     const bytes = await file.arrayBuffer();
-    const buffer = Buffer.from(bytes);
 
-    await writeFile(filePath, buffer);
+    await writeFile(
+      filePath,
+      Buffer.from(bytes)
+    );
 
-    uploadedUrls.push(`/uploads/vendors/licenses/${uniqueFileName}`);
+    uploadedUrls.push(
+      `/uploads/vendors/licenses/${uniqueFileName}`
+    );
   }
 
   return {
     success: true,
     status: 200,
-    message: "License document uploaded successfully.",
+    message:
+      files.length === 1
+        ? "License document uploaded successfully."
+        : "License documents uploaded successfully.",
     urls: uploadedUrls,
   };
 }
 
-async function saveImageFiles(files: File[]) {
-  const uploadDir = path.join(process.cwd(), "public", "uploads", "products");
-  await mkdir(uploadDir, { recursive: true });
-
-  const uploadedUrls: string[] = [];
+async function saveImageFiles(
+  files: File[],
+  uploadFolder: string,
+  maximumFileSizeMb: number
+): Promise<UploadResult> {
+  const maximumFileSizeBytes = Math.floor(
+    maximumFileSizeMb * 1024 * 1024
+  );
 
   for (const file of files) {
-    const fileName = file.name || "uploaded-image";
-    const fileType = file.type || "";
-    const fileSize = file.size || 0;
+    const fileName =
+      file.name || "uploaded-image";
 
-    const extension = getSafeImageExtension(fileName, fileType);
+    const fileType = file.type || "";
+
+    const extension = getSafeImageExtension(
+      fileName,
+      fileType
+    );
 
     if (!extension) {
       return {
         success: false,
         status: 400,
-        message: `Unsupported image type: ${
-          fileType || fileName
-        }. Please upload JPG, PNG, WEBP, GIF or AVIF image.`,
+        message:
+          "Unsupported image type. Upload a JPG, PNG, WEBP, GIF or AVIF image.",
         urls: [],
       };
     }
 
-    if (fileType && !allowedImageMimeTypes.includes(fileType)) {
+    if (
+      fileType &&
+      !ALLOWED_IMAGE_MIME_TYPES.has(fileType)
+    ) {
       return {
         success: false,
         status: 400,
-        message: `Unsupported image type: ${fileType}. Please upload JPG, PNG, WEBP, GIF or AVIF image.`,
+        message: `Unsupported image type "${fileType}". Upload a JPG, PNG, WEBP, GIF or AVIF image.`,
         urls: [],
       };
     }
 
-    if (fileSize > MAX_IMAGE_FILE_SIZE) {
+    if (file.size <= 0) {
       return {
         success: false,
         status: 400,
-        message: `Image "${fileName}" is too large. Maximum allowed size is 10MB.`,
+        message: `Image "${fileName}" is empty or invalid.`,
         urls: [],
       };
     }
+
+    if (file.size > maximumFileSizeBytes) {
+      return {
+        success: false,
+        status: 400,
+        message: `Image "${fileName}" exceeds the administrator-configured limit of ${formatMegabytes(
+          maximumFileSizeMb
+        )} MB per image.`,
+        urls: [],
+      };
+    }
+  }
+
+  const uploadDirectory = path.join(
+    process.cwd(),
+    "public",
+    "uploads",
+    uploadFolder
+  );
+
+  await mkdir(uploadDirectory, {
+    recursive: true,
+  });
+
+  const uploadedUrls: string[] = [];
+
+  for (const file of files) {
+    const extension = getSafeImageExtension(
+      file.name || "uploaded-image",
+      file.type || ""
+    );
 
     const uniqueFileName = `${randomUUID()}${extension}`;
-    const filePath = path.join(uploadDir, uniqueFileName);
+
+    const filePath = path.join(
+      uploadDirectory,
+      uniqueFileName
+    );
 
     const bytes = await file.arrayBuffer();
-    const buffer = Buffer.from(bytes);
 
-    await writeFile(filePath, buffer);
+    await writeFile(
+      filePath,
+      Buffer.from(bytes)
+    );
 
-    uploadedUrls.push(`/uploads/products/${uniqueFileName}`);
+    uploadedUrls.push(
+      `/uploads/${uploadFolder}/${uniqueFileName}`
+    );
   }
 
   return {
     success: true,
     status: 200,
-    message: "Images uploaded successfully.",
+    message:
+      files.length === 1
+        ? "Image uploaded successfully."
+        : "Images uploaded successfully.",
     urls: uploadedUrls,
   };
 }
 
-export async function POST(request: Request) {
+export async function POST(
+  request: Request
+) {
   try {
-    const formData = await request.formData();
+    const formData =
+      await request.formData();
 
-    const filesFromFiles = formData.getAll("files");
-    const filesFromFile = formData.getAll("file");
-    const filesFromImage = formData.getAll("image");
-    const filesFromLicenseFile = formData.getAll("licenseFile");
+    const files =
+      collectUploadedFiles(formData);
 
-    const allFiles = [
-      ...filesFromFiles,
-      ...filesFromFile,
-      ...filesFromImage,
-      ...filesFromLicenseFile,
-    ].filter((item) => typeof item !== "string") as File[];
-
-    if (allFiles.length === 0) {
+    if (files.length === 0) {
       return NextResponse.json(
         {
           success: false,
-          message: "No file received. Please select a file and try again.",
+          message:
+            "No file was received. Select a file and try again.",
         },
-        { status: 400 }
+        {
+          status: 400,
+        }
       );
     }
 
-    const shouldUploadVendorLicense = isVendorLicenseUpload(formData, allFiles);
-
-    if (shouldUploadVendorLicense) {
-      const uploadResult = await saveVendorLicenseFiles(allFiles);
+    if (isVendorLicenseUpload(formData)) {
+      const uploadResult =
+        await saveVendorLicenseFiles(files);
 
       return NextResponse.json(
         {
           success: uploadResult.success,
           message: uploadResult.message,
-          url: uploadResult.urls[0] || null,
+          url:
+            uploadResult.urls[0] || null,
           urls: uploadResult.urls,
         },
-        { status: uploadResult.status }
+        {
+          status: uploadResult.status,
+        }
       );
     }
 
@@ -255,42 +481,74 @@ export async function POST(request: Request) {
       return NextResponse.json(
         {
           success: false,
-          message: "Please login first.",
+          message:
+            "Please sign in to upload images.",
         },
-        { status: 401 }
+        {
+          status: 401,
+        }
       );
     }
 
-    if (user.role !== "VENDOR" && user.role !== "ADMIN") {
+    if (
+      user.role !== "VENDOR" &&
+      user.role !== "ADMIN"
+    ) {
       return NextResponse.json(
         {
           success: false,
-          message: "Only vendors can upload images.",
+          message:
+            "Only administrators and vendors can upload marketplace images.",
         },
-        { status: 403 }
+        {
+          status: 403,
+        }
       );
     }
 
-    const uploadResult = await saveImageFiles(allFiles);
+    const maximumImageUploadSizeMb =
+      await getMaximumImageUploadSize();
+
+    const uploadFolder =
+      getImageUploadFolder(formData);
+
+    const uploadResult =
+      await saveImageFiles(
+        files,
+        uploadFolder,
+        maximumImageUploadSizeMb
+      );
 
     return NextResponse.json(
       {
         success: uploadResult.success,
         message: uploadResult.message,
-        url: uploadResult.urls[0] || null,
+        url:
+          uploadResult.urls[0] || null,
         urls: uploadResult.urls,
+        maximumImageUploadSizeMb,
       },
-      { status: uploadResult.status }
+      {
+        status: uploadResult.status,
+      }
     );
   } catch (error) {
-    console.error("UPLOAD_FILE_ERROR", error);
+    console.error(
+      "UPLOAD_FILE_ERROR",
+      error
+    );
 
     return NextResponse.json(
       {
         success: false,
-        message: error instanceof Error ? error.message : "File upload failed.",
+        message:
+          error instanceof Error
+            ? error.message
+            : "File upload failed.",
       },
-      { status: 500 }
+      {
+        status: 500,
+      }
     );
   }
 }

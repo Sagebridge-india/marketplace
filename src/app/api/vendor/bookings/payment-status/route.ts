@@ -1,5 +1,5 @@
+import { BookingStatus, PaymentPurpose, PaymentStatus, Prisma } from "@prisma/client";
 import { NextResponse } from "next/server";
-import { Prisma } from "@prisma/client";
 import { getCurrentUser } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
 import {
@@ -14,18 +14,27 @@ type UpdatePaymentStatusBody = {
   paymentStatus?: string;
 };
 
-const allowedPaymentStatuses = ["PENDING", "PAID", "FAILED", "REFUNDED"];
+const allowedPaymentStatuses: readonly PaymentStatus[] = [
+  PaymentStatus.PENDING,
+  PaymentStatus.PAID,
+  PaymentStatus.FAILED,
+  PaymentStatus.REFUNDED,
+];
 
-function getPaymentStatusTitle(paymentStatus: string) {
-  if (paymentStatus === "PAID") {
+function isValidPaymentStatus(status: string): status is PaymentStatus {
+  return allowedPaymentStatuses.includes(status as PaymentStatus);
+}
+
+function getPaymentStatusTitle(paymentStatus: PaymentStatus) {
+  if (paymentStatus === PaymentStatus.PAID) {
     return "Payment Marked As Paid";
   }
 
-  if (paymentStatus === "FAILED") {
+  if (paymentStatus === PaymentStatus.FAILED) {
     return "Payment Failed";
   }
 
-  if (paymentStatus === "REFUNDED") {
+  if (paymentStatus === PaymentStatus.REFUNDED) {
     return "Payment Refunded";
   }
 
@@ -37,36 +46,65 @@ function getPaymentStatusMessage({
   vendorName,
   serviceTitle,
 }: {
-  paymentStatus: string;
+  paymentStatus: PaymentStatus;
   vendorName: string;
   serviceTitle: string;
 }) {
-  if (paymentStatus === "PAID") {
-    return `${vendorName} ne aapki ${serviceTitle} booking ka payment PAID mark kar diya hai.`;
+  if (paymentStatus === PaymentStatus.PAID) {
+    return `${vendorName} has marked your ${serviceTitle} appointment payment as paid.`;
   }
 
-  if (paymentStatus === "FAILED") {
-    return `${vendorName} ne aapki ${serviceTitle} booking ka payment FAILED mark kar diya hai.`;
+  if (paymentStatus === PaymentStatus.FAILED) {
+    return `${vendorName} has marked your ${serviceTitle} appointment payment as failed.`;
   }
 
-  if (paymentStatus === "REFUNDED") {
-    return `${vendorName} ne aapki ${serviceTitle} booking ka payment REFUNDED mark kar diya hai.`;
+  if (paymentStatus === PaymentStatus.REFUNDED) {
+    return `${vendorName} has marked your ${serviceTitle} appointment payment as refunded.`;
   }
 
-  return `${vendorName} ne aapki ${serviceTitle} booking ka payment status update kiya hai.`;
+  return `${vendorName} has updated your ${serviceTitle} appointment payment status.`;
 }
 
-function formatBooking(booking: any) {
+function formatBooking(booking: {
+  id: string;
+  customerId: string;
+  vendorId: string | null;
+  serviceId: string;
+  slotId: string;
+  bookingDate: Date;
+  startTime: string;
+  endTime: string;
+  durationMinutes: number | null;
+  amount: Prisma.Decimal;
+  currency: string;
+  status: BookingStatus;
+  paymentStatus: PaymentStatus;
+  customerNote: string | null;
+  vendorNote: string | null;
+  cancelReason: string | null;
+  createdAt: Date;
+  customer: {
+    name: string;
+    email: string;
+  };
+  vendor: {
+    businessName: string;
+  } | null;
+  service: {
+    title: string;
+    slug: string;
+  };
+}) {
   return {
     id: booking.id,
     customerId: booking.customerId,
-    customerName: booking.customer?.name || "",
-    customerEmail: booking.customer?.email || "",
+    customerName: booking.customer.name,
+    customerEmail: booking.customer.email,
     vendorId: booking.vendorId,
-    vendorName: booking.vendor?.businessName || "",
+    vendorName: booking.vendor?.businessName || "Vendor",
     serviceId: booking.serviceId,
-    serviceTitle: booking.service?.title || "",
-    serviceSlug: booking.service?.slug || "",
+    serviceTitle: booking.service.title,
+    serviceSlug: booking.service.slug,
     slotId: booking.slotId,
     bookingDate: booking.bookingDate,
     startTime: booking.startTime,
@@ -113,6 +151,7 @@ export async function PATCH(request: Request) {
       },
       select: {
         id: true,
+        businessName: true,
         status: true,
       },
     });
@@ -121,7 +160,7 @@ export async function PATCH(request: Request) {
       return NextResponse.json(
         {
           success: false,
-          message: "Vendor profile nahi mila.",
+          message: "Vendor profile was not found.",
         },
         { status: 404 }
       );
@@ -140,22 +179,21 @@ export async function PATCH(request: Request) {
     const body = (await request.json()) as UpdatePaymentStatusBody;
 
     const bookingId = body.bookingId?.trim();
-    const nextPaymentStatus = body.paymentStatus?.trim().toUpperCase();
+    const requestedPaymentStatus = String(body.paymentStatus || "")
+      .trim()
+      .toUpperCase();
 
     if (!bookingId) {
       return NextResponse.json(
         {
           success: false,
-          message: "Booking ID required hai.",
+          message: "Booking ID is required.",
         },
         { status: 400 }
       );
     }
 
-    if (
-      !nextPaymentStatus ||
-      !allowedPaymentStatuses.includes(nextPaymentStatus)
-    ) {
+    if (!isValidPaymentStatus(requestedPaymentStatus)) {
       return NextResponse.json(
         {
           success: false,
@@ -165,6 +203,8 @@ export async function PATCH(request: Request) {
       );
     }
 
+    const nextPaymentStatus = requestedPaymentStatus as PaymentStatus;
+
     const existingBooking = await prisma.booking.findFirst({
       where: {
         id: bookingId,
@@ -172,8 +212,13 @@ export async function PATCH(request: Request) {
       },
       select: {
         id: true,
-        status: true,
         paymentStatus: true,
+        payment: {
+          select: {
+            provider: true,
+            purpose: true,
+          },
+        },
       },
     });
 
@@ -181,96 +226,118 @@ export async function PATCH(request: Request) {
       return NextResponse.json(
         {
           success: false,
-          message: "Booking nahi mili ya ye booking aapki nahi hai.",
+          message:
+            "Booking was not found or this booking does not belong to your vendor account.",
         },
         { status: 404 }
       );
     }
 
-    if (existingBooking.status === "CANCELLED") {
+    if (
+      existingBooking.payment?.provider === "stripe" &&
+      existingBooking.payment.purpose === PaymentPurpose.SERVICE_BOOKING
+    ) {
       return NextResponse.json(
         {
           success: false,
-          message: "Cancelled booking ka payment status update nahi kar sakte.",
+          message:
+            "Stripe-controlled service payment status cannot be changed manually.",
         },
-        { status: 400 }
-      );
-    }
-
-    if (existingBooking.status === "REJECTED") {
-      return NextResponse.json(
-        {
-          success: false,
-          message: "Rejected booking ka payment status update nahi kar sakte.",
-        },
-        { status: 400 }
+        { status: 409 }
       );
     }
 
     const previousPaymentStatus = existingBooking.paymentStatus;
 
-    const updatedBooking = await prisma.booking.update({
-      where: {
-        id: existingBooking.id,
-      },
-      data: {
-        paymentStatus: nextPaymentStatus as any,
-      },
-      include: {
-        customer: {
-          select: {
-            id: true,
-            name: true,
-            email: true,
-          },
+    const updatedBooking = await prisma.$transaction(async (tx) => {
+      const booking = await tx.booking.update({
+        where: {
+          id: existingBooking.id,
         },
-        vendor: {
-          select: {
-            id: true,
-            businessName: true,
-            slug: true,
-          },
+        data: {
+          paymentStatus: nextPaymentStatus,
         },
-        service: {
-          select: {
-            id: true,
-            title: true,
-            slug: true,
-            images: true,
+        include: {
+          customer: {
+            select: {
+              id: true,
+              name: true,
+              email: true,
+            },
           },
+          vendor: {
+            select: {
+              id: true,
+              userId: true,
+              businessName: true,
+              slug: true,
+            },
+          },
+          service: {
+            select: {
+              id: true,
+              title: true,
+              slug: true,
+              images: true,
+            },
+          },
+          slot: true,
         },
-        slot: true,
-      },
+      });
+
+      await tx.payment.updateMany({
+        where: {
+          bookingId: existingBooking.id,
+        },
+        data: {
+          status: nextPaymentStatus,
+        },
+      });
+
+      return booking;
     });
 
-    await createNotification({
-      userId: updatedBooking.customerId,
-      title: getPaymentStatusTitle(updatedBooking.paymentStatus),
-      message: getPaymentStatusMessage({
-        paymentStatus: updatedBooking.paymentStatus,
-        vendorName: updatedBooking.vendor.businessName,
-        serviceTitle: updatedBooking.service.title,
-      }),
-      type: getPaymentStatusNotificationType(updatedBooking.paymentStatus),
-      link: "/customer",
-      metadata: {
-        bookingId: updatedBooking.id,
-        previousPaymentStatus,
-        currentPaymentStatus: updatedBooking.paymentStatus,
-        bookingStatus: updatedBooking.status,
-        customerId: updatedBooking.customerId,
-        customerName: updatedBooking.customer.name,
-        vendorId: updatedBooking.vendorId,
-        vendorName: updatedBooking.vendor.businessName,
-        serviceId: updatedBooking.serviceId,
-        serviceTitle: updatedBooking.service.title,
-        bookingDate: updatedBooking.bookingDate.toISOString(),
-        startTime: updatedBooking.startTime,
-        endTime: updatedBooking.endTime,
-        amount: Number(updatedBooking.amount),
-        currency: updatedBooking.currency,
-      },
-    });
+    if (!updatedBooking.vendor) {
+      return NextResponse.json(
+        {
+          success: false,
+          message: "Vendor booking owner was not found.",
+        },
+        { status: 404 }
+      );
+    }
+
+    if (previousPaymentStatus !== updatedBooking.paymentStatus) {
+      await createNotification({
+        userId: updatedBooking.customerId,
+        title: getPaymentStatusTitle(updatedBooking.paymentStatus),
+        message: getPaymentStatusMessage({
+          paymentStatus: updatedBooking.paymentStatus,
+          vendorName: updatedBooking.vendor.businessName,
+          serviceTitle: updatedBooking.service.title,
+        }),
+        type: getPaymentStatusNotificationType(updatedBooking.paymentStatus),
+        link: "/customer",
+        metadata: {
+          bookingId: updatedBooking.id,
+          previousPaymentStatus,
+          currentPaymentStatus: updatedBooking.paymentStatus,
+          bookingStatus: updatedBooking.status,
+          customerId: updatedBooking.customerId,
+          customerName: updatedBooking.customer.name,
+          vendorId: updatedBooking.vendorId,
+          vendorName: updatedBooking.vendor.businessName,
+          serviceId: updatedBooking.serviceId,
+          serviceTitle: updatedBooking.service.title,
+          bookingDate: updatedBooking.bookingDate.toISOString(),
+          startTime: updatedBooking.startTime,
+          endTime: updatedBooking.endTime,
+          amount: Number(updatedBooking.amount),
+          currency: updatedBooking.currency,
+          updatedBy: "VENDOR",
+        },
+      });
+    }
 
     return NextResponse.json({
       success: true,
@@ -287,7 +354,7 @@ export async function PATCH(request: Request) {
       return NextResponse.json(
         {
           success: false,
-          message: "Booking record nahi mila.",
+          message: "Booking record was not found.",
         },
         { status: 404 }
       );
@@ -296,7 +363,10 @@ export async function PATCH(request: Request) {
     return NextResponse.json(
       {
         success: false,
-        message: "Payment status update nahi ho paaya.",
+        message:
+          error instanceof Error
+            ? error.message
+            : "Unable to update booking payment status.",
       },
       { status: 500 }
     );

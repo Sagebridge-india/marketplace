@@ -226,7 +226,7 @@ export default async function CustomerDashboardPage() {
                             </Link>
 
                             <p className="mt-2 text-sm text-gray-500">
-                              Vendor: {booking.vendor.businessName}
+                              Vendor: {booking.vendor?.businessName || "Admin Service"}
                             </p>
 
                             <p className="mt-1 break-all text-xs text-gray-400">

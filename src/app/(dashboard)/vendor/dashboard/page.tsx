@@ -16,6 +16,13 @@ function formatDate(date: Date) {
   }).format(date);
 }
 
+function formatReservationDate(date: Date) {
+  return new Intl.DateTimeFormat("en-IN", {
+    dateStyle: "medium",
+    timeZone: "UTC",
+  }).format(date);
+}
+
 function getStatusClass(status: string) {
   if (
     status === "PAID" ||
@@ -36,6 +43,7 @@ function getStatusClass(status: string) {
     status === "CANCELLED" ||
     status === "FAILED" ||
     status === "REFUNDED" ||
+    status === "NO_SHOW" ||
     status === "INACTIVE"
   ) {
     return "bg-red-50 text-red-700";
@@ -91,6 +99,12 @@ export default async function VendorDashboardPage() {
     orderItems,
     paidBookings,
     recentBookings,
+    restaurantsCount,
+    restaurantReservationsCount,
+    todayRestaurantReservationsCount,
+    pendingRestaurantReservationsCount,
+    paidRestaurantReservations,
+    recentRestaurantReservations,
   ] = await Promise.all([
     prisma.product.count({
       where: {
@@ -201,6 +215,94 @@ export default async function VendorDashboardPage() {
         createdAt: "desc",
       },
     }),
+
+    prisma.restaurant.count({
+      where: {
+        vendorId: vendor.id,
+      },
+    }),
+
+    prisma.restaurantReservation.count({
+      where: {
+        restaurant: {
+          is: {
+            vendorId: vendor.id,
+          },
+        },
+      },
+    }),
+
+    prisma.restaurantReservation.count({
+      where: {
+        restaurant: {
+          is: {
+            vendorId: vendor.id,
+          },
+        },
+        reservationDate: {
+          gte: todayStart,
+          lt: tomorrowStart,
+        },
+      },
+    }),
+
+    prisma.restaurantReservation.count({
+      where: {
+        restaurant: {
+          is: {
+            vendorId: vendor.id,
+          },
+        },
+        status: "PENDING",
+      },
+    }),
+
+    prisma.restaurantReservation.findMany({
+      where: {
+        restaurant: {
+          is: {
+            vendorId: vendor.id,
+          },
+        },
+        paymentStatus: "PAID",
+      },
+      select: {
+        amount: true,
+      },
+    }),
+
+    prisma.restaurantReservation.findMany({
+      take: 5,
+      where: {
+        restaurant: {
+          is: {
+            vendorId: vendor.id,
+          },
+        },
+      },
+      include: {
+        restaurant: {
+          select: {
+            name: true,
+            slug: true,
+          },
+        },
+        table: {
+          select: {
+            tableNumber: true,
+          },
+        },
+        customer: {
+          select: {
+            name: true,
+            email: true,
+          },
+        },
+      },
+      orderBy: {
+        createdAt: "desc",
+      },
+    }),
   ]);
 
   const sortedOrderItems = orderItems.sort(
@@ -221,7 +323,15 @@ export default async function VendorDashboardPage() {
     0
   );
 
-  const totalEarnings = productAndServiceEarnings + bookingEarnings;
+  const restaurantReservationEarnings = paidRestaurantReservations.reduce(
+    (sum, reservation) => sum + Number(reservation.amount),
+    0
+  );
+
+  const totalEarnings =
+    productAndServiceEarnings +
+    bookingEarnings +
+    restaurantReservationEarnings;
 
   const uniqueOrderIds = Array.from(
     new Set(sortedOrderItems.map((item) => item.orderId))
@@ -254,6 +364,26 @@ export default async function VendorDashboardPage() {
       title: "Slots",
       value: slotsCount,
       href: "/vendor/slots",
+    },
+    {
+      title: "My Restaurants",
+      value: restaurantsCount,
+      href: "/vendor/restaurants",
+    },
+    {
+      title: "Restaurant Reservations",
+      value: restaurantReservationsCount,
+      href: "/vendor/restaurant-reservations",
+    },
+    {
+      title: "Pending Restaurant Reservations",
+      value: pendingRestaurantReservationsCount,
+      href: "/vendor/restaurant-reservations",
+    },
+    {
+      title: "Restaurant Earnings",
+      value: formatMoney("AED", restaurantReservationEarnings),
+      href: "/vendor/restaurant-reservations",
     },
     {
       title: "Total Earnings",
@@ -299,20 +429,40 @@ export default async function VendorDashboardPage() {
         ))}
       </div>
 
-      <div className="mb-6 rounded-2xl border border-gray-200 bg-white p-5 dark:border-gray-800 dark:bg-white/[0.03]">
-        <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
-          <div>
-            <h2 className="font-heading text-lg text-gray-900 dark:text-white">
-              Today Bookings
-            </h2>
+      <div className="mb-6 grid grid-cols-1 gap-6 xl:grid-cols-2">
+        <div className="rounded-2xl border border-gray-200 bg-white p-5 dark:border-gray-800 dark:bg-white/[0.03]">
+          <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+            <div>
+              <h2 className="font-heading text-lg text-gray-900 dark:text-white">
+                Today Appointments
+              </h2>
 
-            <p className="mt-1 text-sm text-gray-500">
-              Appointments scheduled for today.
-            </p>
+              <p className="mt-1 text-sm text-gray-500">
+                Service appointments scheduled for today.
+              </p>
+            </div>
+
+            <div className="flex h-24 w-24 items-center justify-center rounded-full border-[10px] border-brand-500 text-2xl font-semibold text-gray-900 dark:text-white">
+              {todayBookingsCount}
+            </div>
           </div>
+        </div>
 
-          <div className="flex h-24 w-24 items-center justify-center rounded-full border-[10px] border-brand-500 text-2xl font-semibold text-gray-900 dark:text-white">
-            {todayBookingsCount}
+        <div className="rounded-2xl border border-gray-200 bg-white p-5 dark:border-gray-800 dark:bg-white/[0.03]">
+          <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+            <div>
+              <h2 className="font-heading text-lg text-gray-900 dark:text-white">
+                Today Restaurant Reservations
+              </h2>
+
+              <p className="mt-1 text-sm text-gray-500">
+                Restaurant table reservations scheduled for today.
+              </p>
+            </div>
+
+            <div className="flex h-24 w-24 items-center justify-center rounded-full border-[10px] border-brand-500 text-2xl font-semibold text-gray-900 dark:text-white">
+              {todayRestaurantReservationsCount}
+            </div>
           </div>
         </div>
       </div>
@@ -486,6 +636,116 @@ export default async function VendorDashboardPage() {
               ))
             )}
           </div>
+        </div>
+      </div>
+
+      <div className="mt-6 rounded-2xl border border-gray-200 bg-white p-5 dark:border-gray-800 dark:bg-white/[0.03]">
+        <div className="mb-5 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+          <div>
+            <h2 className="font-heading text-lg text-gray-900 dark:text-white">
+              Recent Restaurant Reservations
+            </h2>
+
+            <p className="mt-1 text-sm text-gray-500">
+              Latest table reservations received across your restaurants.
+            </p>
+          </div>
+
+          <Link
+            href="/vendor/restaurant-reservations"
+            className="w-fit rounded-lg border border-gray-200 px-3 py-1.5 text-xs font-medium text-gray-700 hover:bg-gray-50 dark:border-gray-800 dark:text-gray-300"
+          >
+            View all
+          </Link>
+        </div>
+
+        <div className="space-y-4">
+          {recentRestaurantReservations.length === 0 ? (
+            <p className="py-8 text-center text-sm text-gray-500">
+              No restaurant reservations found.
+            </p>
+          ) : (
+            recentRestaurantReservations.map((reservation) => {
+              const customerName =
+                reservation.customerName ||
+                reservation.customer?.name ||
+                "Guest Customer";
+
+              const customerEmail =
+                reservation.customerEmail ||
+                reservation.customer?.email ||
+                "Email not provided";
+
+              return (
+                <div
+                  key={reservation.id}
+                  className="rounded-xl border border-gray-100 p-4 dark:border-gray-800"
+                >
+                  <div className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
+                    <div className="min-w-0">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <p className="text-sm font-medium text-gray-800 dark:text-white/90">
+                          {reservation.restaurant.name}
+                        </p>
+
+                        <span
+                          className={`inline-flex rounded-full px-2.5 py-1 text-xs font-medium ${getStatusClass(
+                            reservation.status
+                          )}`}
+                        >
+                          {reservation.status}
+                        </span>
+
+                        <span
+                          className={`inline-flex rounded-full px-2.5 py-1 text-xs font-medium ${getStatusClass(
+                            reservation.paymentStatus
+                          )}`}
+                        >
+                          {reservation.paymentStatus}
+                        </span>
+                      </div>
+
+                      <p className="mt-2 text-xs text-gray-500">
+                        Reservation: {reservation.reservationCode}
+                      </p>
+
+                      <p className="mt-1 text-xs text-gray-500">
+                        Customer: {customerName} · {customerEmail}
+                      </p>
+
+                      <p className="mt-1 text-xs text-gray-500">
+                        {formatReservationDate(reservation.reservationDate)} |{" "}
+                        {reservation.startTime} - {reservation.endTime}
+                      </p>
+
+                      <p className="mt-1 text-xs text-gray-500">
+                        Guests: {reservation.guests}
+                        {reservation.table
+                          ? ` · Table ${reservation.table.tableNumber}`
+                          : " · Table not assigned"}
+                      </p>
+                    </div>
+
+                    <div className="shrink-0 text-left lg:text-right">
+                      <p className="text-sm font-semibold text-gray-900 dark:text-white">
+                        {formatMoney(
+                          reservation.currency,
+                          Number(reservation.amount)
+                        )}
+                      </p>
+
+                      <Link
+                        href="/vendor/restaurant-reservations"
+                        className="mt-3 inline-flex rounded-lg border border-gray-200 px-3 py-1.5 text-xs font-medium text-gray-700 hover:bg-gray-50 dark:border-gray-800 dark:text-gray-300"
+                      >
+                        Manage Reservation
+                      </Link>
+                    </div>
+                  </div>
+                </div>
+              );
+            })
+          )}
         </div>
       </div>
     </div>

@@ -56,6 +56,16 @@ function normalizeOptionalTime(value: unknown) {
   return normalizedValue.length > 0 ? normalizedValue : null;
 }
 
+function normalizeOptionalSlotMinutes(value: unknown) {
+  if (value === null || value === undefined || value === "") {
+    return null;
+  }
+
+  const slotMinutes = Number(value);
+
+  return Number.isInteger(slotMinutes) ? slotMinutes : Number.NaN;
+}
+
 function formatOperatingHour(hour: {
   id: string;
   restaurantId: string;
@@ -104,11 +114,15 @@ async function getVendorRestaurant(restaurantId: string, vendorId: string) {
       id: true,
       name: true,
       vendorId: true,
+      reservationSlotMinutes: true,
     },
   });
 }
 
-function validateOperatingHours(hours: OperatingHourInput[]) {
+function validateOperatingHours(
+  hours: OperatingHourInput[],
+  defaultSlotMinutes: number
+) {
   if (!Array.isArray(hours)) {
     return "Operating hours must be provided as an array.";
   }
@@ -140,7 +154,11 @@ function validateOperatingHours(hours: OperatingHourInput[]) {
     const openTime = normalizeOptionalTime(hour.openTime);
     const closeTime = normalizeOptionalTime(hour.closeTime);
     const lastReservationTime = normalizeOptionalTime(hour.lastReservationTime);
-    const slotMinutes = Number(hour.slotMinutes);
+    const slotMinutesOverride = normalizeOptionalSlotMinutes(hour.slotMinutes);
+    const effectiveSlotMinutes =
+      slotMinutesOverride === null
+        ? defaultSlotMinutes
+        : slotMinutesOverride;
 
     if (!isValidTime(openTime)) {
       return "Opening time must be a valid time in HH:mm format.";
@@ -161,11 +179,15 @@ function validateOperatingHours(hours: OperatingHourInput[]) {
       return "Closing time must be later than opening time.";
     }
 
-    if (!Number.isInteger(slotMinutes) || slotMinutes < 15 || slotMinutes > 240) {
+    if (
+      !Number.isInteger(effectiveSlotMinutes) ||
+      effectiveSlotMinutes < 15 ||
+      effectiveSlotMinutes > 240
+    ) {
       return "Slot duration must be between 15 and 240 minutes.";
     }
 
-    if (closeMinutes - openMinutes < slotMinutes) {
+    if (closeMinutes - openMinutes < effectiveSlotMinutes) {
       return "At least one reservation slot must fit between opening time and closing time.";
     }
 
@@ -362,7 +384,10 @@ export async function PUT(request: Request, { params }: RouteContext) {
       );
     }
 
-    const validationError = validateOperatingHours(body.hours);
+    const validationError = validateOperatingHours(
+      body.hours,
+      restaurant.reservationSlotMinutes
+    );
 
     if (validationError) {
       return NextResponse.json(
@@ -385,7 +410,9 @@ export async function PUT(request: Request, { params }: RouteContext) {
           isClosed,
           openTime: isClosed ? null : normalizeOptionalTime(hour.openTime),
           closeTime: isClosed ? null : normalizeOptionalTime(hour.closeTime),
-          slotMinutes: isClosed ? null : Number(hour.slotMinutes),
+          slotMinutes: isClosed
+            ? null
+            : normalizeOptionalSlotMinutes(hour.slotMinutes),
           lastReservationTime: isClosed
             ? null
             : normalizeOptionalTime(hour.lastReservationTime),

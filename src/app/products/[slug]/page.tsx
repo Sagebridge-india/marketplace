@@ -1,11 +1,17 @@
-import Link from "next/link";
+
 import { notFound } from "next/navigation";
+
 import { prisma } from "@/lib/prisma";
 import { getMarketplaceItemBySlug } from "@/lib/marketplace";
-import ProductPurchaseActions from "@/components/product/ProductPurchaseActions";
-import ServiceBookingForm from "@/components/product/ServiceBookingForm";
+
+import ProductDetailAccordions from "@/components/product/ProductDetailAccordions";
+import ServiceDetailAccordions from "@/components/product/ServiceDetailAccordions";
+import DetailBreadcrumbs from "@/components/detail/DetailBreadcrumbs";
 import DetailImageGallery from "@/components/detail/DetailImageGallery";
 import DetailInfoTabs from "@/components/detail/DetailInfoTabs";
+import DetailPageLayout from "@/components/detail/DetailPageLayout";
+import DetailPriceSection from "@/components/detail/DetailPriceSection";
+import DetailTrustCards from "@/components/detail/DetailTrustCards";
 
 type ProductDetailPageProps = {
   params: Promise<{
@@ -26,17 +32,31 @@ function getTodayDateOnly() {
 }
 
 function getCollectionSlug(category: string) {
-  const normalizedCategory = category.toLowerCase().trim();
+  const normalizedCategory = category
+    .toLowerCase()
+    .trim();
 
-  if (normalizedCategory.includes("restaurant")) {
+  if (
+    normalizedCategory.includes(
+      "restaurant"
+    )
+  ) {
     return "restaurants";
   }
 
-  if (normalizedCategory.includes("experience")) {
+  if (
+    normalizedCategory.includes(
+      "experience"
+    )
+  ) {
     return "experiences";
   }
 
-  if (normalizedCategory.includes("service")) {
+  if (
+    normalizedCategory.includes(
+      "service"
+    )
+  ) {
     return "services";
   }
 
@@ -44,9 +64,12 @@ function getCollectionSlug(category: string) {
 }
 
 function formatDate(date: Date) {
-  return new Intl.DateTimeFormat("en-IN", {
-    dateStyle: "medium",
-  }).format(date);
+  return new Intl.DateTimeFormat(
+    "en-IN",
+    {
+      dateStyle: "medium",
+    }
+  ).format(date);
 }
 
 function parseSpecifications(
@@ -59,14 +82,26 @@ function parseSpecifications(
 
   const parsedSpecifications = value
     .map((item) => {
-      if (!item || typeof item !== "object") {
+      if (
+        !item ||
+        typeof item !== "object"
+      ) {
         return null;
       }
 
-      const row = item as Record<string, unknown>;
+      const row =
+        item as Record<
+          string,
+          unknown
+        >;
 
-      const label = String(row.label || "").trim();
-      const itemValue = String(row.value || "").trim();
+      const label = String(
+        row.label || ""
+      ).trim();
+
+      const itemValue = String(
+        row.value || ""
+      ).trim();
 
       if (!label || !itemValue) {
         return null;
@@ -77,7 +112,12 @@ function parseSpecifications(
         value: itemValue,
       };
     })
-    .filter((item): item is SpecificationItem => Boolean(item));
+    .filter(
+      (
+        item
+      ): item is SpecificationItem =>
+        Boolean(item)
+    );
 
   return parsedSpecifications.length > 0
     ? parsedSpecifications
@@ -89,13 +129,23 @@ function getExchangeRefundText(item: {
   refundPolicy?: string | null;
   type: string;
 }) {
-  const exchangePolicy = item.exchangePolicy?.trim();
-  const refundPolicy = item.refundPolicy?.trim();
+  const exchangePolicy =
+    item.exchangePolicy?.trim();
 
-  if (exchangePolicy || refundPolicy) {
+  const refundPolicy =
+    item.refundPolicy?.trim();
+
+  if (
+    exchangePolicy ||
+    refundPolicy
+  ) {
     return [
-      exchangePolicy ? `Exchange Policy\n${exchangePolicy}` : "",
-      refundPolicy ? `Refund Policy\n${refundPolicy}` : "",
+      exchangePolicy
+        ? `Exchange Policy\n${exchangePolicy}`
+        : "",
+      refundPolicy
+        ? `Refund Policy\n${refundPolicy}`
+        : "",
     ]
       .filter(Boolean)
       .join("\n\n");
@@ -108,21 +158,11 @@ function getExchangeRefundText(item: {
   return "Exchange Policy\nService bookings can be rescheduled based on vendor availability. Please contact support or the vendor before the booking time.\n\nRefund Policy\nRefund eligibility depends on cancellation timing and vendor policy. Approved refunds are processed as per standard processing timelines.";
 }
 
-function getAboutBrandText(item: {
-  aboutBrand?: string | null;
-  vendor: string;
-}) {
-  const aboutBrand = item.aboutBrand?.trim();
-
-  if (aboutBrand) {
-    return aboutBrand;
-  }
-
-  return `${item.vendor} focuses on quality, trust and a better customer experience. More information about this brand will be available soon.`;
-}
-
 function getMinimumVariantPrice(
-  variants: { price: number; currency: string }[],
+  variants: {
+    price: number;
+    currency: string;
+  }[],
   fallbackPrice: number,
   fallbackCurrency: string
 ) {
@@ -134,13 +174,22 @@ function getMinimumVariantPrice(
     };
   }
 
-  const lowestVariant = variants.reduce((lowest, variant) => {
-    return variant.price < lowest.price ? variant : lowest;
-  }, variants[0]);
+  const lowestVariant =
+    variants.reduce(
+      (lowest, variant) => {
+        return variant.price <
+          lowest.price
+          ? variant
+          : lowest;
+      },
+      variants[0]
+    );
 
   return {
     amount: lowestVariant.price,
-    currency: lowestVariant.currency || fallbackCurrency,
+    currency:
+      lowestVariant.currency ||
+      fallbackCurrency,
     hasVariants: true,
   };
 }
@@ -150,13 +199,17 @@ export default async function ProductDetailPage({
 }: ProductDetailPageProps) {
   const { slug } = await params;
 
-  const item = await getMarketplaceItemBySlug(slug);
+  const item =
+    await getMarketplaceItemBySlug(
+      slug
+    );
 
   if (!item) {
     notFound();
   }
 
-  const collectionSlug = getCollectionSlug(item.category);
+  const collectionSlug =
+    getCollectionSlug(item.category);
 
   const fallbackSpecifications: SpecificationItem[] =
     item.type === "PRODUCT"
@@ -172,7 +225,8 @@ export default async function ProductDetailPage({
           {
             label: "Stock",
             value:
-              typeof item.stock === "number"
+              typeof item.stock ===
+              "number"
                 ? `${item.stock} available`
                 : "Available",
           },
@@ -193,7 +247,9 @@ export default async function ProductDetailPage({
           {
             label: "Duration",
             value:
-              typeof item.duration === "number" && item.duration > 0
+              typeof item.duration ===
+                "number" &&
+              item.duration > 0
                 ? `${item.duration} minutes`
                 : "Duration depends on selected slot",
           },
@@ -203,234 +259,242 @@ export default async function ProductDetailPage({
           },
         ];
 
-  const specifications = parseSpecifications(
-    item.specifications,
-    fallbackSpecifications
-  );
+  const specifications =
+    parseSpecifications(
+      item.specifications,
+      fallbackSpecifications
+    );
 
-  const specificationImage = item.specificationImage || null;
+  const specificationImage =
+    item.specificationImage || null;
 
   const aboutBrandImage =
-    item.brandImage || item.images?.[1] || item.images?.[0] || null;
+    item.brandImage ||
+    item.images?.[1] ||
+    item.images?.[0] ||
+    null;
 
-  const exchangeRefundText = getExchangeRefundText(item);
-  const aboutBrandText = getAboutBrandText(item);
+  const exchangeRefundText =
+    getExchangeRefundText(item);
 
-  const productOptions = item.options || [];
-  const productVariants = item.variants || [];
+  const productOptions =
+    item.options || [];
 
-  const productDisplayPrice = getMinimumVariantPrice(
-    productVariants,
-    Number(item.price),
-    item.currency
-  );
+  const productVariants =
+    item.variants || [];
 
-  const reviews = await prisma.review.findMany({
-    where:
-      item.type === "PRODUCT"
-        ? {
-            productId: item.id,
-          }
-        : {
-            serviceId: item.id,
+  const productDisplayPrice =
+    getMinimumVariantPrice(
+      productVariants,
+      Number(item.price),
+      item.currency
+    );
+
+  const reviews =
+    await prisma.review.findMany({
+      where:
+        item.type === "PRODUCT"
+          ? {
+              productId: item.id,
+            }
+          : {
+              serviceId: item.id,
+            },
+      include: {
+        customer: {
+          select: {
+            name: true,
           },
-    include: {
-      customer: {
-        select: {
-          name: true,
         },
       },
-    },
-    orderBy: {
-      createdAt: "desc",
-    },
-    take: 8,
-  });
+      orderBy: {
+        createdAt: "desc",
+      },
+      take: 8,
+    });
 
-  const formattedReviews = reviews.map((review) => ({
-    id: review.id,
-    customerName: review.customer.name,
-    rating: review.rating,
-    comment: review.comment,
-    createdAt: formatDate(review.createdAt),
-  }));
+  const formattedReviews =
+    reviews.map((review) => ({
+      id: review.id,
+      customerName:
+        review.customer.name,
+      rating: review.rating,
+      comment: review.comment,
+      createdAt: formatDate(
+        review.createdAt
+      ),
+    }));
 
   const serviceSlots =
     item.type === "SERVICE"
-      ? await prisma.appointmentSlot.findMany({
-          where: {
-            serviceId: item.id,
-            isActive: true,
-            date: {
-              gte: getTodayDateOnly(),
+      ? await prisma.appointmentSlot.findMany(
+          {
+            where: {
+              serviceId: item.id,
+              isActive: true,
+              date: {
+                gte: getTodayDateOnly(),
+              },
             },
-          },
-          select: {
-            id: true,
-            date: true,
-            startTime: true,
-            endTime: true,
-            durationMinutes: true,
-            capacity: true,
-            bookedCount: true,
-            note: true,
-          },
-          orderBy: [
-            {
-              date: "asc",
+            select: {
+              id: true,
+              date: true,
+              startTime: true,
+              endTime: true,
+              durationMinutes: true,
+              capacity: true,
+              bookedCount: true,
+              note: true,
             },
-            {
-              startTime: "asc",
-            },
-          ],
-          take: 30,
-        })
+            orderBy: [
+              {
+                date: "asc",
+              },
+              {
+                startTime: "asc",
+              },
+            ],
+            take: 30,
+          }
+        )
       : [];
 
-  const availableSlots = serviceSlots
-    .filter((slot) => slot.bookedCount < slot.capacity)
-    .map((slot) => ({
-      id: slot.id,
-      date: slot.date.toISOString(),
-      startTime: slot.startTime,
-      endTime: slot.endTime,
-      durationMinutes: slot.durationMinutes,
-      capacity: slot.capacity,
-      bookedCount: slot.bookedCount,
-      note: slot.note,
-    }));
+  const availableSlots =
+    serviceSlots
+      .filter(
+        (slot) =>
+          slot.bookedCount <
+          slot.capacity
+      )
+      .map((slot) => ({
+        id: slot.id,
+        date: slot.date.toISOString(),
+        startTime: slot.startTime,
+        endTime: slot.endTime,
+        durationMinutes:
+          slot.durationMinutes,
+        capacity: slot.capacity,
+        bookedCount:
+          slot.bookedCount,
+        note: slot.note,
+      }));
 
   return (
-    <main className="bg-white">
-      <section className="mx-auto max-w-7xl px-4 py-8 sm:px-6 lg:px-8">
-        <nav className="mb-8 flex flex-wrap items-center gap-2 text-xs uppercase tracking-wide text-gray-400">
-          <Link href="/" className="hover:text-black">
-            Home
-          </Link>
+    <DetailPageLayout
+      stickyRight
+      breadcrumbs={
+        <DetailBreadcrumbs
+          items={[
+            { label: "Home", href: "/" },
+            {
+              label: item.category,
+              href: `/collections/${collectionSlug}`,
+            },
+            { label: item.title },
+          ]}
+        />
+      }
+      left={
+        <>
+          <DetailImageGallery
+            images={item.images}
+            title={item.title}
+          />
 
-          <span>/</span>
+          <DetailTrustCards
+            paymentSecurity={{
+              methods: [
+                "AMEX",
+                "Apple Pay",
+                "Diners",
+                "Discover",
+                "G Pay",
+                "JCB",
+                "Mastercard",
+                "PayPal",
+                "VISA",
+              ],
+              description:
+                "Your payment information is processed securely. We do not store credit card details nor have access to your credit card information.",
+            }}
+            cards={[
+              {
+                title: "Secure Checkout",
+                description: "Orders and bookings are processed safely.",
+              },
+              {
+                title: "Vendor Managed",
+                description: "Fulfilled by approved marketplace vendor.",
+              },
+            ]}
+          />
+        </>
+      }
+      right={
+        <>
+          <h1 className="font-heading text-4xl leading-tight text-gray-950 md:text-5xl">
+            {item.title}
+          </h1>
 
-          <Link
-            href={`/collections/${collectionSlug}`}
-            className="hover:text-black"
+
+          <DetailPriceSection
+            prefix={productDisplayPrice.hasVariants ? "Starting from" : undefined}
+            currency={productDisplayPrice.currency}
+            amount={productDisplayPrice.amount}
           >
-            {item.category}
-          </Link>
-
-          <span>/</span>
-
-          <span className="text-gray-700">{item.title}</span>
-        </nav>
-
-        <div className="grid gap-12 lg:grid-cols-[1.05fr_0.95fr]">
-          <DetailImageGallery images={item.images} title={item.title} />
-
-          <div className="lg:sticky lg:top-24 lg:self-start">
-            <h1 className="font-heading text-4xl leading-tight text-gray-950 md:text-5xl">
-              {item.title}
-            </h1>
-
-            <div className="mt-5 flex flex-wrap items-center gap-3 text-sm text-gray-500">
-              <span>By {item.vendor}</span>
-
-              {item.vendorSlug ? (
-                <>
-                  <span>•</span>
-
-                  <Link
-                    href={`/vendors/${item.vendorSlug}`}
-                    className="font-semibold text-black underline"
-                  >
-                    View Vendor
-                  </Link>
-                </>
-              ) : null}
-            </div>
-
-            <div className="mt-8">
-              <p className="font-heading text-3xl text-gray-950">
-                {productDisplayPrice.hasVariants ? "Starting from " : ""}
-                {productDisplayPrice.currency}{" "}
-                {Number(productDisplayPrice.amount).toFixed(2)}
-              </p>
-
-              {item.type === "PRODUCT" ? (
-                <p className="mt-2 text-sm text-gray-500">
-                  {item.stock && item.stock > 0
-                    ? `${item.stock} item(s) available`
-                    : "Stock availability depends on vendor confirmation"}
-                </p>
-              ) : (
-                <p className="mt-2 text-sm text-gray-500">
-                  {typeof item.duration === "number" && item.duration > 0
-                    ? `${item.duration} minutes duration`
-                    : "Select an available slot to continue booking"}
-                </p>
-              )}
-            </div>
-
-            {item.description ? (
-              <p className="mt-7 text-sm leading-7 text-gray-600">
-                {item.description}
+            {item.type === "PRODUCT" ? (
+              <p className="mt-2 text-sm text-gray-500">
+                {item.stock && item.stock > 0
+                  ? `${item.stock} item(s) available`
+                  : "Stock availability depends on vendor confirmation"}
               </p>
             ) : (
-              <p className="mt-7 text-sm leading-7 text-gray-500">
-                Detailed description will be available soon.
+              <p className="mt-2 text-sm text-gray-500">
+                {typeof item.duration === "number" && item.duration > 0
+                  ? `${item.duration} minutes duration`
+                  : "Select an available slot to continue booking"}
               </p>
             )}
+          </DetailPriceSection>
 
-            <div className="mt-8">
-              {item.type === "PRODUCT" ? (
-                <ProductPurchaseActions
-                  productId={item.id}
-                  stock={item.stock ?? 0}
-                  basePrice={Number(item.price)}
-                  baseCurrency={item.currency}
-                  options={productOptions}
-                  variants={productVariants}
-                />
-              ) : (
-                <div className="rounded-3xl border border-gray-200 bg-gray-50 p-5">
-                  <ServiceBookingForm
-                    serviceId={item.id}
-                    serviceTitle={item.title}
-                    price={Number(item.price)}
-                    currency={item.currency}
-                    slots={availableSlots}
-                  />
-                </div>
-              )}
-            </div>
-
-            <div className="mt-6 grid grid-cols-1 gap-3 text-sm text-gray-600 sm:grid-cols-2">
-              <div className="rounded-2xl border border-gray-200 p-4">
-                <p className="font-semibold text-gray-900">Secure Checkout</p>
-                <p className="mt-1 text-xs leading-5 text-gray-500">
-                  Orders and bookings are processed safely.
-                </p>
-              </div>
-
-              <div className="rounded-2xl border border-gray-200 p-4">
-                <p className="font-semibold text-gray-900">Vendor Managed</p>
-                <p className="mt-1 text-xs leading-5 text-gray-500">
-                  Fulfilled by approved marketplace vendor.
-                </p>
-              </div>
-            </div>
-          </div>
-        </div>
-
+          {item.type === "PRODUCT" ? (
+            <ProductDetailAccordions
+              productId={item.id}
+              description={item.description}
+              vendorName={item.vendor}
+              vendorSlug={item.vendorSlug}
+              vendorDescription={item.vendorDescription}
+              stock={item.stock ?? 0}
+              basePrice={Number(item.price)}
+              baseCurrency={item.currency}
+              options={productOptions}
+              variants={productVariants}
+            />
+          ) : (
+            <ServiceDetailAccordions
+              serviceId={item.id}
+              serviceTitle={item.title}
+              description={item.description}
+              vendorName={item.vendor}
+              vendorSlug={item.vendorSlug}
+              vendorDescription={item.vendorDescription}
+              price={Number(item.price)}
+              currency={item.currency}
+              slots={availableSlots}
+            />
+          )}
+        </>
+      }
+      bottom={
         <DetailInfoTabs
           specifications={specifications}
           specificationImage={specificationImage}
           exchangeRefundTitle="Our Returns"
           exchangeRefundText={exchangeRefundText}
           reviews={formattedReviews}
-          aboutBrandTitle={`About ${item.vendor}`}
-          aboutBrandText={aboutBrandText}
           aboutBrandImage={aboutBrandImage}
         />
-      </section>
-    </main>
+      }
+    />
   );
 }

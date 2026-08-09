@@ -4,10 +4,16 @@ import { getCurrentUser, hashPassword } from "../../../../../lib/auth";
 import { sendVendorCredentialsEmail } from "../../../../../lib/mail";
 import { prisma } from "../../../../../lib/prisma";
 
+export const dynamic = "force-dynamic";
+
 type VendorStatusInput = "PENDING" | "APPROVED" | "REJECTED" | "SUSPENDED";
 
 type UsernameRow = {
   id: string;
+};
+
+type ExistingUsernameRow = {
+  username: string | null;
 };
 
 function slugifyUsername(text: string) {
@@ -30,6 +36,10 @@ function isValidVendorStatus(status: string): status is VendorStatusInput {
     status === "REJECTED" ||
     status === "SUSPENDED"
   );
+}
+
+function getReadableStatus(status: VendorStatusInput) {
+  return status.charAt(0).toUpperCase() + status.slice(1).toLowerCase();
 }
 
 async function getUniqueUsername(businessName: string) {
@@ -118,39 +128,36 @@ export async function POST(request: Request) {
 
     if (status === "APPROVED") {
       const existingUsernameRows = await prisma.$queryRawUnsafe<
-        { username: string | null }[]
+        ExistingUsernameRow[]
       >(`SELECT username FROM users WHERE id = $1 LIMIT 1`, vendor.userId);
 
       const existingUsername = existingUsernameRows[0]?.username || null;
-
       const username =
         existingUsername || (await getUniqueUsername(vendor.businessName));
 
       const generatedPassword = generatePassword();
       const hashedPassword = await hashPassword(generatedPassword);
 
-      await prisma.$transaction(async (tx) => {
-        await tx.vendorProfile.update({
-          where: {
-            id: vendor.id,
-          },
-          data: {
-            status: "APPROVED",
-          },
-        });
+      await prisma.$executeRawUnsafe(
+        `
+        UPDATE users
+        SET username = $1,
+            password = $2,
+            "updatedAt" = NOW()
+        WHERE id = $3
+        `,
+        username,
+        hashedPassword,
+        vendor.userId
+      );
 
-        await tx.$executeRawUnsafe(
-          `
-          UPDATE users
-          SET username = $1,
-              password = $2,
-              "updatedAt" = NOW()
-          WHERE id = $3
-          `,
-          username,
-          hashedPassword,
-          vendor.userId
-        );
+      await prisma.vendorProfile.update({
+        where: {
+          id: vendor.id,
+        },
+        data: {
+          status: "APPROVED",
+        },
       });
 
       const mailResult = await sendVendorCredentialsEmail({
@@ -164,7 +171,7 @@ export async function POST(request: Request) {
       return NextResponse.json({
         success: true,
         message: mailResult.sent
-          ? "Vendor approved successfully. Login credentials have been sent to the vendor's email address."
+          ? "Vendor approved successfully. Login credentials have been sent to the vendor email address."
           : "Vendor approved successfully. SMTP is not configured, so the generated login credentials have been logged in the terminal.",
         username,
       });
@@ -179,12 +186,9 @@ export async function POST(request: Request) {
       },
     });
 
-    const readableStatus =
-      status.charAt(0).toUpperCase() + status.slice(1).toLowerCase();
-
     return NextResponse.json({
       success: true,
-      message: `Vendor status updated to ${readableStatus}.`,
+      message: `Vendor status updated to ${getReadableStatus(status)}.`,
     });
   } catch (error) {
     console.error("ADMIN_VENDOR_STATUS_ERROR", error);

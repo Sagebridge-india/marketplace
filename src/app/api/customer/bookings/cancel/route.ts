@@ -17,6 +17,33 @@ function isSlotFreeStatus(status: string) {
   return slotFreeStatuses.includes(status);
 }
 
+function formatBooking(booking: any) {
+  return {
+    id: booking.id,
+    customerId: booking.customerId,
+    customerName: booking.customer?.name || "",
+    customerEmail: booking.customer?.email || "",
+    vendorId: booking.vendorId,
+    vendorName: booking.vendor?.businessName || "Admin Service",
+    serviceId: booking.serviceId,
+    serviceTitle: booking.service?.title || "",
+    serviceSlug: booking.service?.slug || "",
+    slotId: booking.slotId,
+    bookingDate: booking.bookingDate,
+    startTime: booking.startTime,
+    endTime: booking.endTime,
+    durationMinutes: booking.durationMinutes,
+    amount: Number(booking.amount),
+    currency: booking.currency,
+    status: booking.status,
+    paymentStatus: booking.paymentStatus,
+    customerNote: booking.customerNote,
+    vendorNote: booking.vendorNote,
+    cancelReason: booking.cancelReason,
+    createdAt: booking.createdAt,
+  };
+}
+
 export async function PATCH(request: Request) {
   try {
     const user = await getCurrentUser();
@@ -51,7 +78,7 @@ export async function PATCH(request: Request) {
       return NextResponse.json(
         {
           success: false,
-          message: "Booking ID required hai.",
+          message: "Booking ID is required.",
         },
         { status: 400 }
       );
@@ -71,7 +98,7 @@ export async function PATCH(request: Request) {
       return NextResponse.json(
         {
           success: false,
-          message: "Booking nahi mili ya ye booking aapki nahi hai.",
+          message: "Booking was not found or this booking does not belong to you.",
         },
         { status: 404 }
       );
@@ -81,7 +108,7 @@ export async function PATCH(request: Request) {
       return NextResponse.json(
         {
           success: false,
-          message: "Ye booking already cancelled hai.",
+          message: "This booking is already cancelled.",
         },
         { status: 400 }
       );
@@ -91,7 +118,7 @@ export async function PATCH(request: Request) {
       return NextResponse.json(
         {
           success: false,
-          message: "Rejected booking cancel nahi kar sakte.",
+          message: "Rejected bookings cannot be cancelled.",
         },
         { status: 400 }
       );
@@ -101,7 +128,7 @@ export async function PATCH(request: Request) {
       return NextResponse.json(
         {
           success: false,
-          message: "Completed booking cancel nahi kar sakte.",
+          message: "Completed bookings cannot be cancelled.",
         },
         { status: 400 }
       );
@@ -133,7 +160,6 @@ export async function PATCH(request: Request) {
         data: {
           status: "CANCELLED",
           cancelReason,
-          vendorNote: existingBooking.vendorNote,
         },
         include: {
           customer: {
@@ -164,6 +190,9 @@ export async function PATCH(request: Request) {
       });
     });
 
+    const ownerName = cancelledBooking.vendor?.businessName || "Admin Service";
+    const ownerType = cancelledBooking.vendor ? "VENDOR" : "ADMIN";
+
     const admins = await prisma.user.findMany({
       where: {
         role: "ADMIN",
@@ -173,11 +202,13 @@ export async function PATCH(request: Request) {
       },
     });
 
-    await createManyNotifications([
-      {
+    const notifications: Parameters<typeof createManyNotifications>[0] = [];
+
+    if (cancelledBooking.vendor?.userId) {
+      notifications.push({
         userId: cancelledBooking.vendor.userId,
         title: "Booking Cancelled",
-        message: `${cancelledBooking.customer.name} ne ${cancelledBooking.service.title} ki booking cancel kar di hai.`,
+        message: `${cancelledBooking.customer.name} cancelled the ${cancelledBooking.service.title} appointment.`,
         type: "BOOKING_CANCELLED",
         link: "/vendor",
         metadata: {
@@ -194,20 +225,24 @@ export async function PATCH(request: Request) {
           amount: Number(cancelledBooking.amount),
           currency: cancelledBooking.currency,
           cancelReason,
+          ownerType,
         },
-      },
+      });
+    }
+
+    notifications.push(
       ...admins.map((admin) => ({
         userId: admin.id,
         title: "Customer Cancelled Booking",
-        message: `${cancelledBooking.customer.name} ne ${cancelledBooking.vendor.businessName} ki service ${cancelledBooking.service.title} booking cancel ki hai.`,
+        message: `${cancelledBooking.customer.name} cancelled the ${cancelledBooking.service.title} appointment for ${ownerName}.`,
         type: "BOOKING_CANCELLED" as const,
-        link: "/admin",
+        link: `/admin/appointments/${cancelledBooking.id}`,
         metadata: {
           bookingId: cancelledBooking.id,
           customerId: cancelledBooking.customerId,
           customerName: cancelledBooking.customer.name,
           vendorId: cancelledBooking.vendorId,
-          vendorName: cancelledBooking.vendor.businessName,
+          vendorName: cancelledBooking.vendor?.businessName || null,
           serviceId: cancelledBooking.serviceId,
           serviceTitle: cancelledBooking.service.title,
           bookingDate: cancelledBooking.bookingDate.toISOString(),
@@ -216,18 +251,19 @@ export async function PATCH(request: Request) {
           amount: Number(cancelledBooking.amount),
           currency: cancelledBooking.currency,
           cancelReason,
+          ownerType,
         },
-      })),
-    ]);
+      }))
+    );
+
+    if (notifications.length > 0) {
+      await createManyNotifications(notifications);
+    }
 
     return NextResponse.json({
       success: true,
       message: "Booking cancelled successfully.",
-      booking: {
-        id: cancelledBooking.id,
-        status: cancelledBooking.status,
-        cancelReason: cancelledBooking.cancelReason,
-      },
+      booking: formatBooking(cancelledBooking),
     });
   } catch (error) {
     console.error("CUSTOMER_CANCEL_BOOKING_ERROR", error);
@@ -239,7 +275,7 @@ export async function PATCH(request: Request) {
       return NextResponse.json(
         {
           success: false,
-          message: "Booking record nahi mila.",
+          message: "Booking record was not found.",
         },
         { status: 404 }
       );
@@ -248,7 +284,10 @@ export async function PATCH(request: Request) {
     return NextResponse.json(
       {
         success: false,
-        message: "Booking cancel nahi ho paayi.",
+        message:
+          error instanceof Error
+            ? error.message
+            : "Unable to cancel booking.",
       },
       { status: 500 }
     );

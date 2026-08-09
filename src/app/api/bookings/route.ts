@@ -1,8 +1,12 @@
+import { PaymentPurpose } from "@prisma/client";
 import { NextResponse } from "next/server";
-import { Prisma } from "@prisma/client";
+
 import { getCurrentUser } from "@/lib/auth";
+import { createCheckoutKey } from "@/lib/payments/checkout-data";
+import { createOnlinePaymentSession } from "@/lib/payments/payment-service";
+import { stripePaymentProvider } from "@/lib/payments/providers/stripe";
+import { buildServiceBookingCheckoutData } from "@/lib/payments/service-booking-payment";
 import { prisma } from "@/lib/prisma";
-import { createNotification } from "@/lib/notifications";
 
 export const dynamic = "force-dynamic";
 
@@ -10,11 +14,15 @@ type CreateBookingBody = {
   serviceId?: string;
   slotId?: string;
   customerNote?: string;
+  returnPath?: string;
 };
+
+const MAX_CUSTOMER_NOTE_LENGTH = 1000;
 
 function getTodayDateOnly() {
   const today = new Date();
   today.setUTCHours(0, 0, 0, 0);
+
   return today;
 }
 
@@ -25,7 +33,7 @@ function formatBooking(booking: any) {
     customerName: booking.customer?.name || "",
     customerEmail: booking.customer?.email || "",
     vendorId: booking.vendorId,
-    vendorName: booking.vendor?.businessName || "",
+    vendorName: booking.vendor?.businessName || "Admin Service",
     serviceId: booking.serviceId,
     serviceTitle: booking.service?.title || "",
     serviceSlug: booking.service?.slug || "",
@@ -114,7 +122,7 @@ export async function GET() {
         return NextResponse.json(
           {
             success: false,
-            message: "Vendor profile nahi mila.",
+            message: "Vendor profile was not found.",
           },
           { status: 404 }
         );
@@ -211,7 +219,7 @@ export async function GET() {
     return NextResponse.json(
       {
         success: false,
-        message: "Bookings load nahi ho paayi.",
+        message: "Unable to load bookings.",
       },
       { status: 500 }
     );
@@ -247,12 +255,26 @@ export async function POST(request: Request) {
     const serviceId = body.serviceId?.trim();
     const slotId = body.slotId?.trim();
     const customerNote = body.customerNote?.trim() || null;
+    const returnPath = body.returnPath?.trim() || "/products";
+
+    if (
+      customerNote &&
+      customerNote.length > MAX_CUSTOMER_NOTE_LENGTH
+    ) {
+      return NextResponse.json(
+        {
+          success: false,
+          message: `Customer note cannot exceed ${MAX_CUSTOMER_NOTE_LENGTH} characters.`,
+        },
+        { status: 400 }
+      );
+    }
 
     if (!serviceId) {
       return NextResponse.json(
         {
           success: false,
-          message: "Service ID required hai.",
+          message: "Service ID is required.",
         },
         { status: 400 }
       );
@@ -262,7 +284,7 @@ export async function POST(request: Request) {
       return NextResponse.json(
         {
           success: false,
-          message: "Please select appointment time slot.",
+          message: "Please select an appointment time slot.",
         },
         { status: 400 }
       );
@@ -286,7 +308,7 @@ export async function POST(request: Request) {
       return NextResponse.json(
         {
           success: false,
-          message: "Selected appointment slot nahi mila.",
+          message: "Selected appointment slot was not found.",
         },
         { status: 404 }
       );
@@ -296,7 +318,7 @@ export async function POST(request: Request) {
       return NextResponse.json(
         {
           success: false,
-          message: "Selected slot active nahi hai.",
+          message: "Selected slot is not active.",
         },
         { status: 400 }
       );
@@ -306,17 +328,40 @@ export async function POST(request: Request) {
       return NextResponse.json(
         {
           success: false,
-          message: "Ye service abhi active nahi hai.",
+          message: "This service is not active right now.",
         },
         { status: 400 }
       );
     }
 
-    if (slot.service.vendor.status !== "APPROVED") {
+    if (slot.service.vendorId) {
+      if (!slot.service.vendor) {
+        return NextResponse.json(
+          {
+            success: false,
+            message: "Service vendor was not found.",
+          },
+          { status: 404 }
+        );
+      }
+
+      if (slot.service.vendor.status !== "APPROVED") {
+        return NextResponse.json(
+          {
+            success: false,
+            message: "This vendor is not approved for appointment bookings.",
+          },
+          { status: 400 }
+        );
+      }
+    }
+
+    if ((slot.vendorId || null) !== (slot.service.vendorId || null)) {
       return NextResponse.json(
         {
           success: false,
-          message: "Vendor approved nahi hai.",
+          message:
+            "Selected slot owner does not match the selected service owner.",
         },
         { status: 400 }
       );
@@ -326,7 +371,7 @@ export async function POST(request: Request) {
       return NextResponse.json(
         {
           success: false,
-          message: "Past date ka appointment book nahi kar sakte.",
+          message: "Past date appointments cannot be booked.",
         },
         { status: 400 }
       );
@@ -336,7 +381,7 @@ export async function POST(request: Request) {
       return NextResponse.json(
         {
           success: false,
-          message: "Selected slot fully booked hai.",
+          message: "Selected slot is fully booked.",
         },
         { status: 400 }
       );
@@ -359,136 +404,124 @@ export async function POST(request: Request) {
       return NextResponse.json(
         {
           success: false,
-          message: "Aapne ye slot already book kar rakha hai.",
+          message: "You have already booked this slot.",
         },
         { status: 409 }
       );
     }
 
-    const booking = await prisma.$transaction(async (tx) => {
-      const updatedSlot = await tx.appointmentSlot.updateMany({
-        where: {
-          id: slot.id,
-          isActive: true,
-          bookedCount: {
-            lt: slot.capacity,
-          },
+    if (slot.service.price.lte(0)) {
+      return NextResponse.json(
+        {
+          success: false,
+          message: "This service does not have a valid online payment amount.",
         },
-        data: {
-          bookedCount: {
-            increment: 1,
-          },
-        },
-      });
+        { status: 400 }
+      );
+    }
 
-      if (updatedSlot.count === 0) {
-        throw new Error("SLOT_FULL");
+    const checkoutData = buildServiceBookingCheckoutData({
+      serviceId: slot.serviceId,
+      serviceTitle: slot.service.title,
+      vendorId: slot.service.vendorId,
+      slotId: slot.id,
+      slotVendorId: slot.vendorId,
+      bookingDate: slot.date,
+      startTime: slot.startTime,
+      endTime: slot.endTime,
+      durationMinutes:
+        slot.durationMinutes ?? slot.service.duration ?? null,
+      amount: slot.service.price,
+      currency: slot.service.currency,
+      customerNote,
+    });
+
+    const checkoutKey = createCheckoutKey(
+      "SERVICE_BOOKING",
+      user.id,
+      checkoutData
+    );
+
+    const checkoutDigest = checkoutKey.split(":")[1];
+    const idempotencyKey = `service-${checkoutDigest}`;
+    const origin = new URL(request.url).origin;
+
+    const successUrl = `${origin}/checkout/success?type=service-payment&session_id={CHECKOUT_SESSION_ID}`;
+
+    const failureUrl = new URL("/checkout", origin);
+    failureUrl.searchParams.set("checkoutType", "service-booking");
+    failureUrl.searchParams.set("serviceId", slot.serviceId);
+    failureUrl.searchParams.set("slotId", slot.id);
+    failureUrl.searchParams.set("payment", "cancelled");
+
+    if (customerNote) {
+      failureUrl.searchParams.set("customerNote", customerNote);
+    }
+
+    if (
+      returnPath.startsWith("/") &&
+      !returnPath.startsWith("//") &&
+      !returnPath.startsWith("/admin") &&
+      !returnPath.startsWith("/vendor") &&
+      !returnPath.startsWith("/customer") &&
+      !returnPath.startsWith("/checkout")
+    ) {
+      failureUrl.searchParams.set("returnPath", returnPath);
+    }
+
+    const paymentSession = await createOnlinePaymentSession(
+      stripePaymentProvider,
+      {
+        customer: {
+          id: user.id,
+          name: user.name,
+          email: user.email,
+        },
+        purpose: PaymentPurpose.SERVICE_BOOKING,
+        amount: slot.service.price,
+        currency: slot.service.currency,
+        idempotencyKey,
+        checkoutKey,
+        checkoutData,
+        reference: `OREYA-SERVICE-${checkoutDigest.slice(0, 24)}`,
+        description: `OREYA Service Appointment - ${slot.service.title}`,
+        successUrl,
+        failureUrl: failureUrl.toString(),
+        metadata: {
+          service_id: slot.serviceId,
+          slot_id: slot.id,
+        },
       }
+    );
 
-      return tx.booking.create({
-        data: {
-          customerId: user.id,
-          vendorId: slot.vendorId,
-          serviceId: slot.serviceId,
-          slotId: slot.id,
-          bookingDate: slot.date,
-          startTime: slot.startTime,
-          endTime: slot.endTime,
-          durationMinutes: slot.durationMinutes,
-          amount: slot.service.price,
-          currency: slot.service.currency,
-          status: "PENDING",
-          paymentStatus: "PENDING",
-          customerNote,
-        },
-        include: {
-          customer: {
-            select: {
-              id: true,
-              name: true,
-              email: true,
-            },
-          },
-          vendor: {
-            select: {
-              id: true,
-              businessName: true,
-              slug: true,
-              userId: true,
-            },
-          },
-          service: {
-            select: {
-              id: true,
-              title: true,
-              slug: true,
-              images: true,
-            },
-          },
-          slot: true,
-        },
-      });
-    });
-
-    await createNotification({
-      userId: booking.vendor.userId,
-      title: "New Booking Request",
-      message: `${booking.customer.name} ne ${booking.service.title} ke liye appointment book kiya hai.`,
-      type: "BOOKING_CREATED",
-      link: "/vendor",
-      metadata: {
-        bookingId: booking.id,
-        customerId: booking.customerId,
-        customerName: booking.customer.name,
-        vendorId: booking.vendorId,
-        serviceId: booking.serviceId,
-        serviceTitle: booking.service.title,
-        bookingDate: booking.bookingDate.toISOString(),
-        startTime: booking.startTime,
-        endTime: booking.endTime,
-        amount: Number(booking.amount),
-        currency: booking.currency,
-      },
-    });
+    if (!paymentSession.redirectUrl) {
+      throw new Error("Stripe did not return a secure checkout URL.");
+    }
 
     return NextResponse.json(
       {
         success: true,
-        message: "Appointment booking created successfully.",
-        booking: formatBooking(booking),
+        message: paymentSession.reused
+          ? "Existing secure payment session loaded successfully."
+          : "Secure payment session created successfully.",
+        requiresOnlinePayment: true,
+        paymentId: paymentSession.paymentId,
+        providerSessionId: paymentSession.providerSessionId,
+        redirectUrl: paymentSession.redirectUrl,
+        reused: paymentSession.reused,
       },
-      { status: 201 }
+      { status: paymentSession.reused ? 200 : 201 }
     );
   } catch (error) {
-    console.error("CREATE_BOOKING_ERROR", error);
-
-    if (error instanceof Error && error.message === "SLOT_FULL") {
-      return NextResponse.json(
-        {
-          success: false,
-          message: "Selected slot ab fully booked ho chuka hai.",
-        },
-        { status: 400 }
-      );
-    }
-
-    if (
-      error instanceof Prisma.PrismaClientKnownRequestError &&
-      error.code === "P2003"
-    ) {
-      return NextResponse.json(
-        {
-          success: false,
-          message: "Invalid booking reference.",
-        },
-        { status: 400 }
-      );
-    }
+    console.error("CREATE_SERVICE_PAYMENT_SESSION_ERROR", error);
 
     return NextResponse.json(
       {
         success: false,
-        message: "Appointment booking create nahi ho paayi.",
+        message:
+          error instanceof Error
+            ? error.message
+            : "Unable to start secure payment for this appointment.",
       },
       { status: 500 }
     );

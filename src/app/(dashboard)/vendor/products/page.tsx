@@ -215,7 +215,7 @@ export default async function VendorProductsPage() {
                     <td className="px-4 py-4 align-top">
                       <div className="flex items-center gap-2">
                         <Link
-                          href={`/vendor/products/${product.id}`}
+                          href={`/products/${product.slug}`}
                           className="rounded-lg border border-gray-200 px-3 py-1.5 text-xs font-medium text-gray-700 hover:bg-gray-50 dark:border-gray-800 dark:text-gray-300"
                         >
                           View

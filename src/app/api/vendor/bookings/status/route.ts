@@ -1,5 +1,5 @@
+import { BookingStatus, Prisma } from "@prisma/client";
 import { NextResponse } from "next/server";
-import { Prisma } from "@prisma/client";
 import { getCurrentUser } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
 import {
@@ -16,33 +16,46 @@ type UpdateBookingStatusBody = {
 };
 
 const allowedBookingStatuses = [
-  "PENDING",
-  "CONFIRMED",
-  "REJECTED",
-  "CANCELLED",
-  "COMPLETED",
+  BookingStatus.PENDING,
+  BookingStatus.CONFIRMED,
+  BookingStatus.REJECTED,
+  BookingStatus.CANCELLED,
+  BookingStatus.COMPLETED,
 ];
 
-const nonActiveStatuses = ["REJECTED", "CANCELLED"];
+const nonActiveStatuses: BookingStatus[] = [
+  BookingStatus.REJECTED,
+  BookingStatus.CANCELLED,
+];
 
-function isNonActiveBookingStatus(status: string) {
+function isValidBookingStatus(status: string): status is BookingStatus {
+  return allowedBookingStatuses.includes(status as BookingStatus);
+}
+
+function isNonActiveBookingStatus(status: BookingStatus) {
   return nonActiveStatuses.includes(status);
 }
 
-function getStatusTitle(status: string) {
-  if (status === "CONFIRMED") {
+function parseOptionalText(value: unknown) {
+  const text = String(value || "").trim();
+
+  return text.length > 0 ? text : null;
+}
+
+function getStatusTitle(status: BookingStatus) {
+  if (status === BookingStatus.CONFIRMED) {
     return "Booking Confirmed";
   }
 
-  if (status === "REJECTED") {
+  if (status === BookingStatus.REJECTED) {
     return "Booking Rejected";
   }
 
-  if (status === "CANCELLED") {
+  if (status === BookingStatus.CANCELLED) {
     return "Booking Cancelled";
   }
 
-  if (status === "COMPLETED") {
+  if (status === BookingStatus.COMPLETED) {
     return "Booking Completed";
   }
 
@@ -54,40 +67,69 @@ function getStatusMessage({
   vendorName,
   serviceTitle,
 }: {
-  status: string;
+  status: BookingStatus;
   vendorName: string;
   serviceTitle: string;
 }) {
-  if (status === "CONFIRMED") {
-    return `${vendorName} ne aapki ${serviceTitle} booking confirm kar di hai.`;
+  if (status === BookingStatus.CONFIRMED) {
+    return `${vendorName} has confirmed your ${serviceTitle} appointment.`;
   }
 
-  if (status === "REJECTED") {
-    return `${vendorName} ne aapki ${serviceTitle} booking reject kar di hai.`;
+  if (status === BookingStatus.REJECTED) {
+    return `${vendorName} has rejected your ${serviceTitle} appointment.`;
   }
 
-  if (status === "CANCELLED") {
-    return `${vendorName} ne aapki ${serviceTitle} booking cancel kar di hai.`;
+  if (status === BookingStatus.CANCELLED) {
+    return `${vendorName} has cancelled your ${serviceTitle} appointment.`;
   }
 
-  if (status === "COMPLETED") {
-    return `${vendorName} ne aapki ${serviceTitle} booking completed mark kar di hai.`;
+  if (status === BookingStatus.COMPLETED) {
+    return `${vendorName} has marked your ${serviceTitle} appointment as completed.`;
   }
 
-  return `${vendorName} ne aapki ${serviceTitle} booking ka status update kiya hai.`;
+  return `${vendorName} has updated your ${serviceTitle} appointment status.`;
 }
 
-function formatBooking(booking: any) {
+function formatBooking(booking: {
+  id: string;
+  customerId: string;
+  vendorId: string | null;
+  serviceId: string;
+  slotId: string;
+  bookingDate: Date;
+  startTime: string;
+  endTime: string;
+  durationMinutes: number | null;
+  amount: Prisma.Decimal;
+  currency: string;
+  status: BookingStatus;
+  paymentStatus: string;
+  customerNote: string | null;
+  vendorNote: string | null;
+  cancelReason: string | null;
+  createdAt: Date;
+  customer: {
+    name: string;
+    email: string;
+  };
+  vendor: {
+    businessName: string;
+  } | null;
+  service: {
+    title: string;
+    slug: string;
+  };
+}) {
   return {
     id: booking.id,
     customerId: booking.customerId,
-    customerName: booking.customer?.name || "",
-    customerEmail: booking.customer?.email || "",
+    customerName: booking.customer.name,
+    customerEmail: booking.customer.email,
     vendorId: booking.vendorId,
-    vendorName: booking.vendor?.businessName || "",
+    vendorName: booking.vendor?.businessName || "Vendor",
     serviceId: booking.serviceId,
-    serviceTitle: booking.service?.title || "",
-    serviceSlug: booking.service?.slug || "",
+    serviceTitle: booking.service.title,
+    serviceSlug: booking.service.slug,
     slotId: booking.slotId,
     bookingDate: booking.bookingDate,
     startTime: booking.startTime,
@@ -134,6 +176,7 @@ export async function PATCH(request: Request) {
       },
       select: {
         id: true,
+        businessName: true,
         status: true,
       },
     });
@@ -142,7 +185,7 @@ export async function PATCH(request: Request) {
       return NextResponse.json(
         {
           success: false,
-          message: "Vendor profile nahi mila.",
+          message: "Vendor profile was not found.",
         },
         { status: 404 }
       );
@@ -161,20 +204,20 @@ export async function PATCH(request: Request) {
     const body = (await request.json()) as UpdateBookingStatusBody;
 
     const bookingId = body.bookingId?.trim();
-    const nextStatus = body.status?.trim().toUpperCase();
-    const vendorNote = body.vendorNote?.trim() || null;
+    const requestedStatus = String(body.status || "").trim().toUpperCase();
+    const vendorNote = parseOptionalText(body.vendorNote);
 
     if (!bookingId) {
       return NextResponse.json(
         {
           success: false,
-          message: "Booking ID required hai.",
+          message: "Booking ID is required.",
         },
         { status: 400 }
       );
     }
 
-    if (!nextStatus || !allowedBookingStatuses.includes(nextStatus)) {
+    if (!isValidBookingStatus(requestedStatus)) {
       return NextResponse.json(
         {
           success: false,
@@ -183,6 +226,8 @@ export async function PATCH(request: Request) {
         { status: 400 }
       );
     }
+
+    const nextStatus = requestedStatus as BookingStatus;
 
     const existingBooking = await prisma.booking.findFirst({
       where: {
@@ -198,7 +243,8 @@ export async function PATCH(request: Request) {
       return NextResponse.json(
         {
           success: false,
-          message: "Booking nahi mili ya ye booking aapki nahi hai.",
+          message:
+            "Booking was not found or this booking does not belong to your vendor account.",
         },
         { status: 404 }
       );
@@ -251,12 +297,11 @@ export async function PATCH(request: Request) {
           id: existingBooking.id,
         },
         data: {
-          status: nextStatus as any,
+          status: nextStatus,
           vendorNote,
-          cancelReason:
-            nextStatus === "REJECTED" || nextStatus === "CANCELLED"
-              ? vendorNote
-              : existingBooking.cancelReason,
+          cancelReason: isNonActiveBookingStatus(nextStatus)
+            ? vendorNote || `Marked as ${nextStatus.toLowerCase()} by vendor.`
+            : null,
         },
         include: {
           customer: {
@@ -269,6 +314,7 @@ export async function PATCH(request: Request) {
           vendor: {
             select: {
               id: true,
+              userId: true,
               businessName: true,
               slug: true,
             },
@@ -286,35 +332,48 @@ export async function PATCH(request: Request) {
       });
     });
 
-    await createNotification({
-      userId: updatedBooking.customerId,
-      title: getStatusTitle(updatedBooking.status),
-      message: getStatusMessage({
-        status: updatedBooking.status,
-        vendorName: updatedBooking.vendor.businessName,
-        serviceTitle: updatedBooking.service.title,
-      }),
-      type: getBookingStatusNotificationType(updatedBooking.status),
-      link: "/customer",
-      metadata: {
-        bookingId: updatedBooking.id,
-        previousStatus,
-        currentStatus: updatedBooking.status,
-        customerId: updatedBooking.customerId,
-        customerName: updatedBooking.customer.name,
-        vendorId: updatedBooking.vendorId,
-        vendorName: updatedBooking.vendor.businessName,
-        serviceId: updatedBooking.serviceId,
-        serviceTitle: updatedBooking.service.title,
-        bookingDate: updatedBooking.bookingDate.toISOString(),
-        startTime: updatedBooking.startTime,
-        endTime: updatedBooking.endTime,
-        amount: Number(updatedBooking.amount),
-        currency: updatedBooking.currency,
-        vendorNote,
-        cancelReason: updatedBooking.cancelReason,
-      },
-    });
+    if (!updatedBooking.vendor) {
+      return NextResponse.json(
+        {
+          success: false,
+          message: "Vendor booking owner was not found.",
+        },
+        { status: 404 }
+      );
+    }
+
+    if (previousStatus !== updatedBooking.status) {
+      await createNotification({
+        userId: updatedBooking.customerId,
+        title: getStatusTitle(updatedBooking.status),
+        message: getStatusMessage({
+          status: updatedBooking.status,
+          vendorName: updatedBooking.vendor.businessName,
+          serviceTitle: updatedBooking.service.title,
+        }),
+        type: getBookingStatusNotificationType(updatedBooking.status),
+        link: "/customer",
+        metadata: {
+          bookingId: updatedBooking.id,
+          previousStatus,
+          currentStatus: updatedBooking.status,
+          customerId: updatedBooking.customerId,
+          customerName: updatedBooking.customer.name,
+          vendorId: updatedBooking.vendorId,
+          vendorName: updatedBooking.vendor.businessName,
+          serviceId: updatedBooking.serviceId,
+          serviceTitle: updatedBooking.service.title,
+          bookingDate: updatedBooking.bookingDate.toISOString(),
+          startTime: updatedBooking.startTime,
+          endTime: updatedBooking.endTime,
+          amount: Number(updatedBooking.amount),
+          currency: updatedBooking.currency,
+          vendorNote,
+          cancelReason: updatedBooking.cancelReason,
+          updatedBy: "VENDOR",
+        },
+      });
+    }
 
     return NextResponse.json({
       success: true,
@@ -322,13 +381,14 @@ export async function PATCH(request: Request) {
       booking: formatBooking(updatedBooking),
     });
   } catch (error) {
-    console.error("UPDATE_VENDOR_BOOKING_STATUS_ERROR", error);
+    console.error("UPDATE_BOOKING_STATUS_ERROR", error);
 
     if (error instanceof Error && error.message === "SLOT_FULL") {
       return NextResponse.json(
         {
           success: false,
-          message: "Slot fully booked hai. Status update nahi ho sakta.",
+          message:
+            "This slot is already full. Booking status cannot be changed to an active status.",
         },
         { status: 400 }
       );
@@ -341,7 +401,7 @@ export async function PATCH(request: Request) {
       return NextResponse.json(
         {
           success: false,
-          message: "Booking record nahi mila.",
+          message: "Booking record was not found.",
         },
         { status: 404 }
       );
@@ -350,7 +410,10 @@ export async function PATCH(request: Request) {
     return NextResponse.json(
       {
         success: false,
-        message: "Booking status update nahi ho paaya.",
+        message:
+          error instanceof Error
+            ? error.message
+            : "Unable to update booking status.",
       },
       { status: 500 }
     );

@@ -1,7 +1,8 @@
 "use client";
 
-import { useRouter } from "next/navigation";
 import { FormEvent, useMemo, useState } from "react";
+import { useRouter } from "next/navigation";
+import CustomDatePicker from "@/components/ui/CustomDatePicker";
 
 type VendorServiceOption = {
   id: string;
@@ -10,8 +11,15 @@ type VendorServiceOption = {
   duration?: number | null;
 };
 
+type VendorSummary = {
+  businessName: string;
+  status: string;
+  email: string;
+};
+
 type AppointmentSlotFormProps = {
   services: VendorServiceOption[];
+  vendor: VendorSummary;
 };
 
 type SlotApiResponse = {
@@ -19,10 +27,8 @@ type SlotApiResponse = {
   message?: string;
 };
 
-function convertTimeToMinutes(value: string): number {
-  if (!value) {
-    return 0;
-  }
+function convertTimeToMinutes(value: string) {
+  if (!value) return 0;
 
   const [hours, minutes] = value.split(":").map(Number);
 
@@ -40,86 +46,90 @@ function convertTimeToMinutes(value: string): number {
   return hours * 60 + minutes;
 }
 
-function formatDuration(totalMinutes: number): string {
-  if (totalMinutes <= 0) {
-    return "0 minutes";
-  }
+function formatDuration(totalMinutes: number) {
+  if (totalMinutes <= 0) return "0 minutes";
 
   const hours = Math.floor(totalMinutes / 60);
   const minutes = totalMinutes % 60;
 
-  const formattedHours =
-    hours > 0 ? `${hours} ${hours === 1 ? "hour" : "hours"}` : "";
-
-  const formattedMinutes =
-    minutes > 0 ? `${minutes} ${minutes === 1 ? "minute" : "minutes"}` : "";
-
-  return [formattedHours, formattedMinutes].filter(Boolean).join(" ");
+  return [
+    hours ? `${hours} ${hours === 1 ? "hour" : "hours"}` : "",
+    minutes ? `${minutes} ${minutes === 1 ? "minute" : "minutes"}` : "",
+  ]
+    .filter(Boolean)
+    .join(" ");
 }
 
-function getCurrentDate(): string {
-  const currentDate = new Date();
-  const timezoneOffset = currentDate.getTimezoneOffset() * 60_000;
+function getCurrentDate() {
+  const now = new Date();
+  const timezoneOffset = now.getTimezoneOffset() * 60_000;
 
-  return new Date(currentDate.getTime() - timezoneOffset)
+  return new Date(now.getTime() - timezoneOffset)
     .toISOString()
-    .split("T")[0];
+    .slice(0, 10);
+}
+
+function getStatusClass(status: string) {
+  if (status === "ACTIVE" || status === "APPROVED") {
+    return "bg-green-50 text-green-700 dark:bg-green-500/10 dark:text-green-400";
+  }
+
+  if (status === "DRAFT" || status === "PENDING") {
+    return "bg-yellow-50 text-yellow-700 dark:bg-yellow-500/10 dark:text-yellow-400";
+  }
+
+  return "bg-red-50 text-red-700 dark:bg-red-500/10 dark:text-red-400";
 }
 
 export default function AppointmentSlotForm({
   services,
+  vendor,
 }: AppointmentSlotFormProps) {
   const router = useRouter();
 
-  const activeServices = useMemo(
+  const availableServices = useMemo(
     () => services.filter((service) => service.status !== "INACTIVE"),
     [services]
   );
 
-  const [serviceId, setServiceId] = useState(activeServices[0]?.id ?? "");
+  const [serviceId, setServiceId] = useState(
+    availableServices[0]?.id || ""
+  );
   const [date, setDate] = useState("");
   const [startTime, setStartTime] = useState("");
   const [endTime, setEndTime] = useState("");
   const [capacity, setCapacity] = useState("1");
   const [note, setNote] = useState("");
   const [isActive, setIsActive] = useState(true);
-
   const [loading, setLoading] = useState(false);
   const [successMessage, setSuccessMessage] = useState("");
   const [errorMessage, setErrorMessage] = useState("");
 
   const minimumDate = useMemo(() => getCurrentDate(), []);
 
+  const selectedService = useMemo(
+    () =>
+      availableServices.find((service) => service.id === serviceId) || null,
+    [availableServices, serviceId]
+  );
+
   const durationMinutes = useMemo(() => {
-    if (!startTime || !endTime) {
-      return 0;
-    }
+    if (!startTime || !endTime) return 0;
 
     const startMinutes = convertTimeToMinutes(startTime);
     const endMinutes = convertTimeToMinutes(endTime);
 
-    if (endMinutes <= startMinutes) {
-      return 0;
-    }
-
-    return endMinutes - startMinutes;
+    return endMinutes > startMinutes ? endMinutes - startMinutes : 0;
   }, [startTime, endTime]);
 
-  const selectedService = useMemo(
-    () => activeServices.find((service) => service.id === serviceId),
-    [activeServices, serviceId]
-  );
-
-  async function handleSubmit(
-    event: FormEvent<HTMLFormElement>
-  ): Promise<void> {
+  async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
 
     setSuccessMessage("");
     setErrorMessage("");
 
-    if (!serviceId) {
-      setErrorMessage("Please select a service.");
+    if (!serviceId || !selectedService) {
+      setErrorMessage("Please select a valid service.");
       return;
     }
 
@@ -145,10 +155,7 @@ export default function AppointmentSlotForm({
 
     const numericCapacity = Number(capacity);
 
-    if (
-      !Number.isInteger(numericCapacity) ||
-      numericCapacity < 1
-    ) {
+    if (!Number.isInteger(numericCapacity) || numericCapacity < 1) {
       setErrorMessage("Capacity must be a whole number greater than zero.");
       return;
     }
@@ -173,13 +180,7 @@ export default function AppointmentSlotForm({
         }),
       });
 
-      let data: SlotApiResponse = {};
-
-      try {
-        data = (await response.json()) as SlotApiResponse;
-      } catch {
-        data = {};
-      }
+      const data = (await response.json()) as SlotApiResponse;
 
       if (response.status === 401) {
         router.push("/login");
@@ -188,8 +189,7 @@ export default function AppointmentSlotForm({
 
       if (!response.ok) {
         setErrorMessage(
-          data.message ||
-            "The appointment slot could not be created. Please try again."
+          data.message || "The appointment slot could not be created."
         );
         return;
       }
@@ -207,243 +207,237 @@ export default function AppointmentSlotForm({
 
       router.refresh();
     } catch (error) {
-      console.error("CREATE_APPOINTMENT_SLOT_ERROR", error);
-
-      setErrorMessage(
-        "An unexpected error occurred while creating the appointment slot."
-      );
+      console.error("CREATE_VENDOR_APPOINTMENT_SLOT_ERROR", error);
+      setErrorMessage("An unexpected error occurred.");
     } finally {
       setLoading(false);
     }
   }
 
   return (
-    <div className="rounded-[28px] border border-gray-200 bg-white p-6">
-      <div className="mb-6">
-        <h2 className="font-heading text-2xl uppercase text-black">
-          Add Appointment Slot
-        </h2>
-
-        <p className="mt-2 text-sm text-gray-500">
-          Select a service, appointment date, start time, and end time.
-        </p>
-      </div>
-
-      {successMessage && (
-        <div
-          className="mb-5 rounded-2xl border border-green-200 bg-green-50 px-4 py-3 text-sm text-green-700"
-          role="status"
-        >
+    <div className="rounded-2xl border border-gray-200 bg-white p-5 shadow-sm dark:border-gray-800 dark:bg-white/[0.03]">
+      {successMessage ? (
+        <div className="mb-5 rounded-lg border border-green-200 bg-green-50 px-4 py-3 text-sm text-green-700">
           {successMessage}
         </div>
-      )}
+      ) : null}
 
-      {errorMessage && (
-        <div
-          className="mb-5 rounded-2xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700"
-          role="alert"
-        >
+      {errorMessage ? (
+        <div className="mb-5 rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">
           {errorMessage}
         </div>
-      )}
+      ) : null}
 
-      {activeServices.length === 0 ? (
-        <div className="rounded-2xl border border-yellow-200 bg-yellow-50 px-4 py-4 text-sm text-yellow-800">
-          You must create an active service before creating an appointment
-          slot.
+      {availableServices.length === 0 ? (
+        <div className="rounded-2xl border border-yellow-200 bg-yellow-50 p-5 text-sm text-yellow-800">
+          No active services were found. Create or activate a service before
+          adding an appointment slot.
         </div>
       ) : (
-        <form onSubmit={handleSubmit} className="space-y-5">
-          <div>
-            <label
-              htmlFor="appointment-service"
-              className="mb-2 block text-sm font-medium text-black"
-            >
-              Service
-            </label>
+        <form onSubmit={handleSubmit} className="space-y-6">
+          <section className="rounded-2xl border border-gray-200 bg-white p-5 shadow-sm dark:border-gray-800 dark:bg-white/[0.03]">
+            <div className="mb-5">
+              <h2 className="text-lg font-semibold text-gray-800 dark:text-white/90">
+                Service Owner
+              </h2>
 
-            <select
-              id="appointment-service"
-              value={serviceId}
-              onChange={(event) => setServiceId(event.target.value)}
-              className="w-full rounded-full border border-gray-200 bg-white px-5 py-3 text-sm outline-none transition focus:border-black"
-              required
-              disabled={loading}
-            >
-              {activeServices.map((service) => (
-                <option key={service.id} value={service.id}>
-                  {service.title}
-                  {service.duration
-                    ? ` — ${formatDuration(service.duration)}`
-                    : ""}
-                </option>
-              ))}
-            </select>
-          </div>
-
-          {selectedService?.duration ? (
-            <div className="rounded-2xl border border-gray-200 bg-gray-50 px-5 py-4">
-              <p className="text-sm text-gray-500">
-                Standard Service Duration
-              </p>
-
-              <p className="mt-1 font-semibold text-black">
-                {formatDuration(selectedService.duration)}
+              <p className="mt-1 text-sm text-gray-500 dark:text-gray-400">
+                Select one of your active services.
               </p>
             </div>
-          ) : null}
 
-          <div>
-            <label
-              htmlFor="appointment-date"
-              className="mb-2 block text-sm font-medium text-black"
-            >
-              Appointment Date
-            </label>
+            <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
+              <div className="lg:col-span-7">
+                <label className="mb-1.5 block text-sm font-medium text-gray-700 dark:text-gray-300">
+                  Service
+                </label>
 
-            <input
-              id="appointment-date"
-              type="date"
-              min={minimumDate}
-              value={date}
-              onChange={(event) => setDate(event.target.value)}
-              className="w-full rounded-full border border-gray-200 px-5 py-3 text-sm outline-none transition focus:border-black"
-              required
-              disabled={loading}
-            />
-          </div>
+                <select
+                  value={serviceId}
+                  onChange={(event) => setServiceId(event.target.value)}
+                  className="h-11 w-full rounded-lg border border-gray-300 bg-transparent px-4 py-2.5 text-sm text-gray-800 outline-none focus:border-brand-500 dark:border-gray-700 dark:bg-gray-900 dark:text-white/90"
+                  required
+                >
+                  {availableServices.map((service) => (
+                    <option key={service.id} value={service.id}>
+                      {service.title}
+                    </option>
+                  ))}
+                </select>
+              </div>
 
-          <div className="grid grid-cols-1 gap-5 md:grid-cols-2">
-            <div>
-              <label
-                htmlFor="appointment-start-time"
-                className="mb-2 block text-sm font-medium text-black"
-              >
-                Start Time
-              </label>
+              <div className="lg:col-span-5">
+                <div className="rounded-2xl border border-gray-200 bg-gray-50 p-4 dark:border-gray-800 dark:bg-gray-900">
+                  <p className="text-sm font-medium text-gray-800 dark:text-white/90">
+                    {vendor.businessName}
+                  </p>
 
-              <input
-                id="appointment-start-time"
-                type="time"
-                value={startTime}
-                onChange={(event) => setStartTime(event.target.value)}
-                className="w-full rounded-full border border-gray-200 px-5 py-3 text-sm outline-none transition focus:border-black"
-                required
-                disabled={loading}
-              />
+                  <p className="mt-1 text-sm text-gray-500 dark:text-gray-400">
+                    {vendor.email}
+                  </p>
+
+                  <div className="mt-3 flex flex-wrap gap-2">
+                    <span
+                      className={`inline-flex rounded-full px-2.5 py-1 text-xs font-medium ${getStatusClass(
+                        selectedService?.status || ""
+                      )}`}
+                    >
+                      Service: {selectedService?.status || "N/A"}
+                    </span>
+
+                    <span
+                      className={`inline-flex rounded-full px-2.5 py-1 text-xs font-medium ${getStatusClass(
+                        vendor.status
+                      )}`}
+                    >
+                      Vendor: {vendor.status}
+                    </span>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </section>
+
+          <section className="rounded-2xl border border-gray-200 bg-white p-5 shadow-sm dark:border-gray-800 dark:bg-white/[0.03]">
+            <div className="mb-5">
+              <h2 className="text-lg font-semibold text-gray-800 dark:text-white/90">
+                Date, Time and Capacity
+              </h2>
             </div>
 
-            <div>
-              <label
-                htmlFor="appointment-end-time"
-                className="mb-2 block text-sm font-medium text-black"
-              >
-                End Time
-              </label>
+            <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
+              <div className="lg:col-span-3">
+                <label className="mb-1.5 block text-sm font-medium text-gray-700 dark:text-gray-300">
+                  Date
+                </label>
 
-              <input
-                id="appointment-end-time"
-                type="time"
-                value={endTime}
-                onChange={(event) => setEndTime(event.target.value)}
-                className="w-full rounded-full border border-gray-200 px-5 py-3 text-sm outline-none transition focus:border-black"
-                required
-                disabled={loading}
-              />
+                <CustomDatePicker
+                  id="appointment-date"
+                  name="appointmentDate"
+                  value={date}
+                  minDate={minimumDate}
+                  placeholder="Select appointment date"
+                  required
+                  onChange={(selectedDate) => {
+                    setDate(String(selectedDate).slice(0, 10));
+                    setSuccessMessage("");
+                    setErrorMessage("");
+                  }}
+                />
+              </div>
+
+              <div className="lg:col-span-3">
+                <label className="mb-1.5 block text-sm font-medium text-gray-700 dark:text-gray-300">
+                  Start Time
+                </label>
+
+                <input
+                  type="time"
+                  value={startTime}
+                  onChange={(event) => setStartTime(event.target.value)}
+                  className="h-11 w-full rounded-lg border border-gray-300 bg-transparent px-4 py-2.5 text-sm text-gray-800 outline-none focus:border-brand-500 dark:border-gray-700 dark:bg-gray-900 dark:text-white/90"
+                  required
+                />
+              </div>
+
+              <div className="lg:col-span-3">
+                <label className="mb-1.5 block text-sm font-medium text-gray-700 dark:text-gray-300">
+                  End Time
+                </label>
+
+                <input
+                  type="time"
+                  value={endTime}
+                  onChange={(event) => setEndTime(event.target.value)}
+                  className="h-11 w-full rounded-lg border border-gray-300 bg-transparent px-4 py-2.5 text-sm text-gray-800 outline-none focus:border-brand-500 dark:border-gray-700 dark:bg-gray-900 dark:text-white/90"
+                  required
+                />
+              </div>
+
+              <div className="lg:col-span-3">
+                <label className="mb-1.5 block text-sm font-medium text-gray-700 dark:text-gray-300">
+                  Capacity
+                </label>
+
+                <input
+                  type="number"
+                  min="1"
+                  step="1"
+                  value={capacity}
+                  onChange={(event) => setCapacity(event.target.value)}
+                  className="h-11 w-full rounded-lg border border-gray-300 bg-transparent px-4 py-2.5 text-sm text-gray-800 outline-none focus:border-brand-500 dark:border-gray-700 dark:bg-gray-900 dark:text-white/90"
+                  required
+                />
+              </div>
+
+              <div className="lg:col-span-12">
+                <div className="rounded-2xl border border-gray-200 bg-gray-50 p-4 dark:border-gray-800 dark:bg-gray-900">
+                  <p className="text-sm font-medium text-gray-800 dark:text-white/90">
+                    Slot Duration
+                  </p>
+
+                  <p className="mt-1 text-sm text-gray-500 dark:text-gray-400">
+                    Selected duration: {formatDuration(durationMinutes)}
+                  </p>
+
+                  {selectedService?.duration ? (
+                    <p className="mt-1 text-xs text-gray-500 dark:text-gray-400">
+                      Service duration:{" "}
+                      {formatDuration(selectedService.duration)}
+                    </p>
+                  ) : null}
+                </div>
+              </div>
+
+              <div className="lg:col-span-12">
+                <label className="mb-1.5 block text-sm font-medium text-gray-700 dark:text-gray-300">
+                  Internal Note
+                </label>
+
+                <textarea
+                  value={note}
+                  onChange={(event) => setNote(event.target.value)}
+                  maxLength={500}
+                  placeholder="Optional note for this appointment slot."
+                  className="min-h-[110px] w-full rounded-lg border border-gray-300 bg-transparent px-4 py-3 text-sm text-gray-800 outline-none focus:border-brand-500 dark:border-gray-700 dark:bg-gray-900 dark:text-white/90"
+                />
+
+                <p className="mt-2 text-right text-xs text-gray-400">
+                  {note.length}/500
+                </p>
+              </div>
+
+              <div className="lg:col-span-12">
+                <label className="inline-flex items-center gap-3 rounded-lg border border-gray-200 bg-gray-50 px-4 py-3 text-sm text-gray-700 dark:border-gray-800 dark:bg-gray-900 dark:text-gray-300">
+                  <input
+                    type="checkbox"
+                    checked={isActive}
+                    onChange={(event) => setIsActive(event.target.checked)}
+                  />
+
+                  Keep this slot active and available for customer booking.
+                </label>
+              </div>
             </div>
-          </div>
+          </section>
 
-          <div className="rounded-2xl bg-gray-50 px-5 py-4">
-            <p className="text-sm text-gray-500">
-              Calculated Slot Duration
-            </p>
-
-            <p className="mt-1 text-lg font-semibold text-black">
-              {formatDuration(durationMinutes)}
-            </p>
-
-            {startTime && endTime && durationMinutes === 0 && (
-              <p className="mt-2 text-xs text-red-600">
-                The end time must be later than the start time.
-              </p>
-            )}
-          </div>
-
-          <div>
-            <label
-              htmlFor="appointment-capacity"
-              className="mb-2 block text-sm font-medium text-black"
+          <div className="flex flex-col gap-3 sm:flex-row sm:justify-end">
+            <button
+              type="button"
+              onClick={() => router.back()}
+              className="rounded-lg border border-gray-300 bg-white px-5 py-2.5 text-sm font-medium text-gray-700 hover:bg-gray-50 dark:border-gray-700 dark:bg-gray-800 dark:text-gray-300"
             >
-              Capacity
-            </label>
+              Cancel
+            </button>
 
-            <input
-              id="appointment-capacity"
-              type="number"
-              min="1"
-              step="1"
-              value={capacity}
-              onChange={(event) => setCapacity(event.target.value)}
-              className="w-full rounded-full border border-gray-200 px-5 py-3 text-sm outline-none transition focus:border-black"
-              required
+            <button
+              type="submit"
               disabled={loading}
-            />
-
-            <p className="mt-2 text-xs text-gray-500">
-              Specify the maximum number of bookings allowed for this slot.
-            </p>
-          </div>
-
-          <div>
-            <label
-              htmlFor="appointment-note"
-              className="mb-2 block text-sm font-medium text-black"
+              className="rounded-lg bg-gray-200 px-5 py-2.5 text-sm font-medium text-gray-900 hover:bg-gray-300 disabled:cursor-not-allowed disabled:opacity-60"
             >
-              Slot Note
-            </label>
-
-            <textarea
-              id="appointment-note"
-              value={note}
-              onChange={(event) => setNote(event.target.value)}
-              placeholder="Example: Please arrive 10 minutes before your appointment."
-              maxLength={500}
-              className="min-h-[100px] w-full resize-y rounded-2xl border border-gray-200 px-5 py-4 text-sm outline-none transition focus:border-black"
-              disabled={loading}
-            />
-
-            <p className="mt-2 text-right text-xs text-gray-400">
-              {note.length}/500
-            </p>
+              {loading ? "Creating Slot..." : "Add Slot"}
+            </button>
           </div>
-
-          <label className="flex cursor-pointer items-center gap-3 rounded-2xl border border-gray-200 px-5 py-4 text-sm text-black">
-            <input
-              type="checkbox"
-              checked={isActive}
-              onChange={(event) => setIsActive(event.target.checked)}
-              className="h-4 w-4 cursor-pointer accent-black"
-              disabled={loading}
-            />
-
-            <span>Make this appointment slot active</span>
-          </label>
-
-          <button
-            type="submit"
-            disabled={
-              loading ||
-              !serviceId ||
-              !date ||
-              !startTime ||
-              !endTime ||
-              durationMinutes <= 0 ||
-              Number(capacity) < 1
-            }
-            className="w-full rounded-full bg-black py-4 text-sm font-semibold text-white transition hover:bg-gray-800 disabled:cursor-not-allowed disabled:opacity-60"
-          >
-            {loading ? "Creating Appointment Slot..." : "Create Appointment Slot"}
-          </button>
         </form>
       )}
     </div>

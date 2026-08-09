@@ -1,10 +1,11 @@
 import Link from "next/link";
 import { redirect } from "next/navigation";
+import AppointmentSlotForm from "@/components/vendor/AppointmentSlotForm";
 import { getCurrentUser } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
-import AppointmentSlotForm from "@/components/vendor/AppointmentSlotForm";
 
 export const dynamic = "force-dynamic";
+export const revalidate = 0;
 
 function getDashboardPath(role: string) {
   if (role === "ADMIN") return "/admin/dashboard";
@@ -12,23 +13,7 @@ function getDashboardPath(role: string) {
   return "/customer";
 }
 
-function getStatusClass(status: string) {
-  if (status === "APPROVED" || status === "ACTIVE") {
-    return "bg-green-50 text-green-700";
-  }
-
-  if (status === "PENDING" || status === "DRAFT") {
-    return "bg-yellow-50 text-yellow-700";
-  }
-
-  if (status === "REJECTED" || status === "SUSPENDED" || status === "INACTIVE") {
-    return "bg-red-50 text-red-700";
-  }
-
-  return "bg-gray-50 text-gray-700";
-}
-
-export default async function VendorAddSlotPage() {
+export default async function NewVendorSlotPage() {
   const user = await getCurrentUser();
 
   if (!user) {
@@ -51,12 +36,15 @@ export default async function VendorAddSlotPage() {
   });
 
   if (!vendor) {
-    redirect("/vendor/register");
+    redirect("/vendor/dashboard");
   }
 
   const services = await prisma.service.findMany({
     where: {
       vendorId: vendor.id,
+      status: {
+        not: "INACTIVE",
+      },
     },
     select: {
       id: true,
@@ -70,65 +58,49 @@ export default async function VendorAddSlotPage() {
   });
 
   return (
-    <div>
-      <div className="mb-6 flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
-        <div>
-          <h1 className="font-heading text-2xl text-gray-900 dark:text-white">
-            Add Appointment Slot
-          </h1>
-
-          <p className="mt-1 text-sm text-gray-500 dark:text-gray-400">
-            Create available booking slot for your services.
-          </p>
-        </div>
-
-        <Link
-          href="/vendor/slots"
-          className="inline-flex items-center justify-center rounded-lg border border-gray-200 px-4 py-2 text-sm font-medium text-gray-700 hover:bg-gray-50 dark:border-gray-800 dark:text-gray-300"
-        >
-          Back to Slots
-        </Link>
-      </div>
-
-      <div className="mb-6 rounded-2xl border border-gray-200 bg-white p-5 dark:border-gray-800 dark:bg-white/[0.03]">
-        <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+    <main className="mx-auto max-w-(--breakpoint-2xl) p-4 md:p-6">
+      <div className="mx-auto max-w-screen-2xl">
+        <div className="mb-8 flex flex-col justify-between gap-4 border-b border-gray-200 pb-6 md:flex-row md:items-end dark:border-gray-800">
           <div>
-            <p className="text-sm text-gray-500 dark:text-gray-400">
-              Vendor
+            <p className="text-sm uppercase tracking-wide text-gray-500 dark:text-gray-400">
+              Vendor Dashboard
             </p>
 
-            <h2 className="mt-1 font-heading text-lg text-gray-900 dark:text-white">
-              {vendor.businessName}
-            </h2>
+            <h1 className="mt-2 font-heading text-4xl uppercase tracking-wide text-gray-900 dark:text-white">
+              Add Appointment Slot
+            </h1>
+
+            <p className="mt-3 text-sm text-gray-500 dark:text-gray-400">
+              Create an available appointment slot for your active services.
+            </p>
           </div>
 
-          <span
-            className={`inline-flex w-fit rounded-full px-2.5 py-1 text-xs font-medium ${getStatusClass(
-              vendor.status
-            )}`}
-          >
-            {vendor.status}
-          </span>
-        </div>
-      </div>
+          <div className="flex flex-wrap gap-3">
+            <Link
+              href="/vendor/slots"
+              className="rounded-full border border-gray-300 bg-white px-5 py-3 text-sm font-medium text-gray-700 transition hover:border-black hover:text-black dark:border-gray-700 dark:bg-gray-900 dark:text-gray-300"
+            >
+              Back to Slots
+            </Link>
 
-      {vendor.status !== "APPROVED" ? (
-        <div className="rounded-2xl border border-yellow-200 bg-yellow-50 p-5 text-sm text-yellow-800">
-          Only approved vendors can create appointment slots. Please wait for
-          admin approval.
-
-          <div className="mt-4">
             <Link
               href="/vendor/dashboard"
-              className="inline-flex rounded-lg bg-yellow-600 px-4 py-2 text-sm font-medium text-white"
+              className="rounded-full bg-black px-5 py-3 text-sm font-medium text-white transition hover:bg-gray-800"
             >
-              Go to Dashboard
+              Back to Dashboard
             </Link>
           </div>
         </div>
-      ) : (
-        <AppointmentSlotForm services={services} />
-      )}
-    </div>
+
+        <AppointmentSlotForm
+          services={services}
+          vendor={{
+            businessName: vendor.businessName,
+            status: vendor.status,
+            email: user.email,
+          }}
+        />
+      </div>
+    </main>
   );
 }

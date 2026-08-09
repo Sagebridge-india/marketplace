@@ -44,6 +44,7 @@ export type MarketplaceDetailItem = MarketplaceItem & {
 
   duration?: number | null;
   vendorSlug?: string | null;
+  vendorDescription?: string | null;
 
   specifications?: MarketplaceSpecification[] | unknown;
   specificationImage?: string | null;

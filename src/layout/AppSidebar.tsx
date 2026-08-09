@@ -1,17 +1,31 @@
 ﻿"use client";
 
-import React, { useCallback, useEffect, useRef, useState } from "react";
+import React, {
+  useCallback,
+  useEffect,
+  useState,
+} from "react";
 import Image from "next/image";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { useSidebar } from "../context/SidebarContext";
-import { ChevronDownIcon, HorizontaLDots } from "../icons/index";
 
-type NavSubItem = {
+import { useSidebar } from "../context/SidebarContext";
+import {
+  ChevronDownIcon,
+  HorizontaLDots,
+} from "../icons/index";
+
+type NavLeafItem = {
   name: string;
   path: string;
   pro?: boolean;
-  new?: boolean;
+};
+
+type NavSubItem = {
+  name: string;
+  path?: string;
+  pro?: boolean;
+  subItems?: NavLeafItem[];
 };
 
 type NavItem = {
@@ -19,6 +33,19 @@ type NavItem = {
   icon: React.ReactNode;
   path?: string;
   subItems?: NavSubItem[];
+};
+
+type MenuSection = "main" | "tools";
+
+type OpenTopMenu = {
+  section: MenuSection;
+  index: number;
+};
+
+type OpenNestedMenu = {
+  section: MenuSection;
+  parentIndex: number;
+  index: number;
 };
 
 function DashboardIcon() {
@@ -228,51 +255,89 @@ const adminPanelItems: NavItem[] = [
     icon: <UsersIcon />,
     name: "Users",
     subItems: [
-      { name: "Vendors", path: "/admin/vendors", pro: false },
-      { name: "Customers", path: "/admin/customers", pro: false },
+      {
+        name: "Vendors",
+        path: "/admin/vendors",
+      },
+      {
+        name: "Customers",
+        path: "/admin/customers",
+      },
     ],
   },
   {
     icon: <PackageIcon />,
-    name: "Products and Services",
+    name: "Marketplace",
     subItems: [
-      { name: "Products", path: "/admin/products", pro: false },
-      { name: "Services", path: "/admin/services", pro: false },
-      { name: "Categories", path: "/admin/categories", pro: false },
+      {
+        name: "Products",
+        subItems: [
+          {
+            name: "My Products",
+            path: "/admin/products",
+          },
+          {
+            name: "Orders",
+            path: "/admin/orders",
+          },
+        ],
+      },
+      {
+        name: "Services",
+        subItems: [
+          {
+            name: "My Services",
+            path: "/admin/services",
+          },
+          {
+            name: "Service Providers",
+            path: "/admin/service-providers",
+          },
+          {
+            name: "Orders",
+            path: "/admin/appointments",
+          },
+          {
+            name: "Slots",
+            path: "/admin/slots",
+          },
+        ],
+      },
+      {
+        name: "Restaurants",
+        subItems: [
+          {
+            name: "My Restaurants",
+            path: "/admin/restaurants",
+          },
+          {
+            name: "Orders",
+            path: "/admin/restaurant-reservations",
+          },
+        ],
+      },
+    ],
+  },
+  {
+    icon: <CategoryIcon />,
+    name: "Catalog Tools",
+    subItems: [
+      {
+        name: "Categories",
+        path: "/admin/categories",
+      },
       {
         name: "Category Requests",
         path: "/admin/category-requests",
-        pro: false,
-        new: true,
-      },
-      { name: "Coupons", path: "/admin/coupons", pro: false },
-      { name: "Reviews", path: "/admin/reviews", pro: false },
-    ],
-  },
-  {
-    icon: <StoreIcon />,
-    name: "Restaurants",
-    subItems: [
-      {
-        name: "All Restaurants",
-        path: "/admin/restaurants",
-        pro: false,
-        new: true,
       },
       {
-        name: "Restaurant Reservations",
-        path: "/admin/restaurant-reservations",
-        pro: false,
-        new: true,
+        name: "Coupons",
+        path: "/admin/coupons",
       },
-    ],
-  },
-  {
-    icon: <CartIcon />,
-    name: "Orders and Bookings",
-    subItems: [
-      { name: "Orders", path: "/admin/orders", pro: false },
-      { name: "Appointments", path: "/admin/appointments", pro: false },
+      {
+        name: "Reviews",
+        path: "/admin/reviews",
+      },
     ],
   },
   {
@@ -292,24 +357,44 @@ const adminToolItems: NavItem[] = [
     icon: <ChartIcon />,
     name: "Admin Reports",
     subItems: [
-      { name: "Sales Report", path: "/reports/sales", pro: false },
-      { name: "Orders Report", path: "/reports/orders", pro: false },
-      { name: "Vendor Report", path: "/reports/vendors", pro: false },
+      {
+        name: "Sales Report",
+        path: "/reports/sales",
+      },
+      {
+        name: "Orders Report",
+        path: "/reports/orders",
+      },
+      {
+        name: "Vendor Report",
+        path: "/reports/vendors",
+      },
     ],
   },
   {
     icon: <SettingsIcon />,
     name: "Admin Settings",
     subItems: [
-      { name: "General Settings", path: "/settings/general", pro: false },
-      { name: "Payment Settings", path: "/settings/payment", pro: false },
+      {
+        name: "General and Delivery Settings",
+        path: "/settings/general",
+      },
+      {
+        name: "Payment Settings",
+        path: "/settings/payment",
+      },
       {
         name: "Notification Settings",
         path: "/settings/notifications",
-        pro: false,
       },
-      { name: "Languages", path: "/settings/languages", pro: false },
-      { name: "Currencies", path: "/settings/currencies", pro: false },
+      {
+        name: "Languages",
+        path: "/settings/languages",
+      },
+      {
+        name: "Currencies",
+        path: "/settings/currencies",
+      },
     ],
   },
 ];
@@ -322,46 +407,73 @@ const vendorPanelItems: NavItem[] = [
   },
   {
     icon: <PackageIcon />,
-    name: "Products and Services",
+    name: "Marketplace",
     subItems: [
-      { name: "My Products", path: "/vendor/products", pro: false },
-      { name: "My Services", path: "/vendor/services", pro: false },
-      { name: "Categories", path: "/vendor/categories", pro: false },
+      {
+        name: "Products",
+        subItems: [
+          {
+            name: "My Products",
+            path: "/vendor/products",
+          },
+          {
+            name: "Orders",
+            path: "/vendor/orders",
+          },
+        ],
+      },
+      {
+        name: "Services",
+        subItems: [
+          {
+            name: "My Services",
+            path: "/vendor/services",
+          },
+          {
+            name: "Orders",
+            path: "/vendor/appointments",
+          },
+          {
+            name: "Slots",
+            path: "/vendor/slots",
+          },
+        ],
+      },
+      {
+        name: "Restaurants",
+        subItems: [
+          {
+            name: "My Restaurants",
+            path: "/vendor/restaurants",
+          },
+          {
+            name: "Orders",
+            path: "/vendor/restaurant-reservations",
+          },
+        ],
+      },
+    ],
+  },
+  {
+    icon: <CategoryIcon />,
+    name: "Catalog Tools",
+    subItems: [
+      {
+        name: "Categories",
+        path: "/vendor/categories",
+      },
       {
         name: "Request Category",
         path: "/vendor/categories/add",
-        pro: false,
-        new: true,
-      },
-      { name: "Coupons", path: "/vendor/coupons", pro: false },
-      { name: "Reviews", path: "/vendor/reviews", pro: false },
-    ],
-  },
-  {
-    icon: <StoreIcon />,
-    name: "Restaurants",
-    subItems: [
-      {
-        name: "My Restaurants",
-        path: "/vendor/restaurants",
-        pro: false,
-        new: true,
       },
       {
-        name: "Restaurant Reservations",
-        path: "/vendor/restaurant-reservations",
-        pro: false,
-        new: true,
+        name: "Coupons",
+        path: "/vendor/coupons",
       },
-    ],
-  },
-  {
-    icon: <CalendarIcon />,
-    name: "Orders and Bookings",
-    subItems: [
-      { name: "Orders", path: "/vendor/orders", pro: false },
-      { name: "Appointments", path: "/vendor/appointments", pro: false },
-      { name: "Slots", path: "/vendor/slots", pro: false },
+      {
+        name: "Reviews",
+        path: "/vendor/reviews",
+      },
     ],
   },
   {
@@ -381,8 +493,24 @@ const vendorToolItems: NavItem[] = [
     icon: <ChartIcon />,
     name: "Vendor Reports",
     subItems: [
-      { name: "Sales Report", path: "/vendor/reports/sales", pro: false },
-      { name: "Orders Report", path: "/vendor/reports/orders", pro: false },
+      {
+        name: "Sales Report",
+        path: "/vendor/reports/sales",
+      },
+      {
+        name: "Orders Report",
+        path: "/vendor/reports/orders",
+      },
+    ],
+  },
+  {
+    icon: <SettingsIcon />,
+    name: "Vendor Settings",
+    subItems: [
+      {
+        name: "Delivery Settings",
+        path: "/settings/vendor",
+      },
     ],
   },
   {
@@ -393,224 +521,575 @@ const vendorToolItems: NavItem[] = [
 ];
 
 const AppSidebar: React.FC = () => {
-  const { isExpanded, isMobileOpen, isHovered, setIsHovered } = useSidebar();
+  const {
+    isExpanded,
+    isMobileOpen,
+    isHovered,
+    setIsHovered,
+  } = useSidebar();
+
   const pathname = usePathname();
 
-  const isVendorArea = pathname.startsWith("/vendor");
+  const isVendorArea =
+    pathname.startsWith("/vendor") ||
+    pathname === "/settings/vendor" ||
+    pathname.startsWith("/settings/vendor/");
 
-  const mainItems = isVendorArea ? vendorPanelItems : adminPanelItems;
-  const toolItems = isVendorArea ? vendorToolItems : adminToolItems;
+  const mainItems = isVendorArea
+    ? vendorPanelItems
+    : adminPanelItems;
 
-  const mainHeading = isVendorArea ? "Vendor Panel" : "Admin Panel";
-  const toolsHeading = isVendorArea ? "Vendor Tools" : "Admin Tools";
-  const logoLink = isVendorArea ? "/vendor/dashboard" : "/admin/dashboard";
+  const toolItems = isVendorArea
+    ? vendorToolItems
+    : adminToolItems;
 
-  const [openSubmenu, setOpenSubmenu] = useState<{
-    type: "main" | "tools";
-    index: number;
-  } | null>(null);
+  const mainHeading = isVendorArea
+    ? "Vendor Panel"
+    : "Admin Panel";
 
-  const [subMenuHeight, setSubMenuHeight] = useState<Record<string, number>>(
-    {}
-  );
+  const toolsHeading = isVendorArea
+    ? "Vendor Tools"
+    : "Admin Tools";
 
-  const subMenuRefs = useRef<Record<string, HTMLDivElement | null>>({});
+  const logoLink = isVendorArea
+    ? "/vendor/dashboard"
+    : "/admin/dashboard";
+
+  const [openTopMenu, setOpenTopMenu] =
+    useState<OpenTopMenu | null>(null);
+
+  const [openNestedMenu, setOpenNestedMenu] =
+    useState<OpenNestedMenu | null>(null);
 
   const isActive = useCallback(
-    (path: string) => pathname === path || pathname.startsWith(`${path}/`),
+    (path: string) =>
+      pathname === path ||
+      pathname.startsWith(`${path}/`),
     [pathname]
   );
 
-  const handleSubmenuToggle = (index: number, menuType: "main" | "tools") => {
-    setOpenSubmenu((prevOpenSubmenu) => {
+  const isSubItemActive = useCallback(
+    (subItem: NavSubItem) => {
       if (
-        prevOpenSubmenu &&
-        prevOpenSubmenu.type === menuType &&
-        prevOpenSubmenu.index === index
+        subItem.path &&
+        isActive(subItem.path)
       ) {
+        return true;
+      }
+
+      return (
+        subItem.subItems?.some((item) =>
+          isActive(item.path)
+        ) ?? false
+      );
+    },
+    [isActive]
+  );
+
+  const isNavItemActive = useCallback(
+    (navItem: NavItem) => {
+      if (
+        navItem.path &&
+        isActive(navItem.path)
+      ) {
+        return true;
+      }
+
+      return (
+        navItem.subItems?.some(
+          isSubItemActive
+        ) ?? false
+      );
+    },
+    [isActive, isSubItemActive]
+  );
+
+  const isTopMenuOpen = (
+    section: MenuSection,
+    index: number
+  ) =>
+    openTopMenu?.section === section &&
+    openTopMenu.index === index;
+
+  const isNestedMenuOpen = (
+    section: MenuSection,
+    parentIndex: number,
+    index: number
+  ) =>
+    openNestedMenu?.section === section &&
+    openNestedMenu.parentIndex ===
+      parentIndex &&
+    openNestedMenu.index === index;
+
+  const handleTopMenuToggle = (
+    index: number,
+    section: MenuSection
+  ) => {
+    setOpenTopMenu((currentMenu) => {
+      const isCurrentMenu =
+        currentMenu?.section === section &&
+        currentMenu.index === index;
+
+      if (isCurrentMenu) {
+        setOpenNestedMenu(null);
+        return null;
+      }
+
+      setOpenNestedMenu(null);
+
+      return {
+        section,
+        index,
+      };
+    });
+  };
+
+  const handleNestedMenuToggle = (
+    parentIndex: number,
+    index: number,
+    section: MenuSection
+  ) => {
+    setOpenNestedMenu((currentMenu) => {
+      const isCurrentMenu =
+        currentMenu?.section === section &&
+        currentMenu.parentIndex ===
+          parentIndex &&
+        currentMenu.index === index;
+
+      if (isCurrentMenu) {
         return null;
       }
 
       return {
-        type: menuType,
+        section,
+        parentIndex,
         index,
       };
     });
   };
 
   useEffect(() => {
-    let submenuMatched = false;
+    let matchedTopMenu: OpenTopMenu | null =
+      null;
 
-    [
-      { type: "main" as const, items: mainItems },
-      { type: "tools" as const, items: toolItems },
-    ].forEach((menuGroup) => {
-      menuGroup.items.forEach((nav, index) => {
-        if (nav.subItems) {
-          nav.subItems.forEach((subItem) => {
-            if (isActive(subItem.path)) {
-              setOpenSubmenu({
-                type: menuGroup.type,
-                index,
-              });
+    let matchedNestedMenu:
+      | OpenNestedMenu
+      | null = null;
 
-              submenuMatched = true;
-            }
-          });
+    const menuGroups: Array<{
+      section: MenuSection;
+      items: NavItem[];
+    }> = [
+      {
+        section: "main",
+        items: mainItems,
+      },
+      {
+        section: "tools",
+        items: toolItems,
+      },
+    ];
+
+    for (const menuGroup of menuGroups) {
+      for (
+        let parentIndex = 0;
+        parentIndex <
+        menuGroup.items.length;
+        parentIndex += 1
+      ) {
+        const navItem =
+          menuGroup.items[parentIndex];
+
+        if (
+          navItem.path &&
+          isActive(navItem.path)
+        ) {
+          matchedTopMenu = null;
+          matchedNestedMenu = null;
+          break;
         }
 
-        if (nav.path && isActive(nav.path)) {
-          submenuMatched = true;
+        if (!navItem.subItems) {
+          continue;
         }
-      });
-    });
 
-    if (!submenuMatched) {
-      setOpenSubmenu(null);
-    }
-  }, [pathname, isActive, mainItems, toolItems]);
+        for (
+          let subIndex = 0;
+          subIndex <
+          navItem.subItems.length;
+          subIndex += 1
+        ) {
+          const subItem =
+            navItem.subItems[subIndex];
 
-  useEffect(() => {
-    if (openSubmenu !== null) {
-      const key = `${openSubmenu.type}-${openSubmenu.index}`;
+          if (
+            subItem.path &&
+            isActive(subItem.path)
+          ) {
+            matchedTopMenu = {
+              section: menuGroup.section,
+              index: parentIndex,
+            };
 
-      if (subMenuRefs.current[key]) {
-        setSubMenuHeight((prevHeights) => ({
-          ...prevHeights,
-          [key]: subMenuRefs.current[key]?.scrollHeight || 0,
-        }));
+            break;
+          }
+
+          if (
+            subItem.subItems?.some(
+              (item) =>
+                isActive(item.path)
+            )
+          ) {
+            matchedTopMenu = {
+              section: menuGroup.section,
+              index: parentIndex,
+            };
+
+            matchedNestedMenu = {
+              section: menuGroup.section,
+              parentIndex,
+              index: subIndex,
+            };
+
+            break;
+          }
+        }
+
+        if (matchedTopMenu) {
+          break;
+        }
+      }
+
+      if (matchedTopMenu) {
+        break;
       }
     }
-  }, [openSubmenu]);
 
-  const renderMenuItems = (items: NavItem[], menuType: "main" | "tools") => (
+    setOpenTopMenu(matchedTopMenu);
+    setOpenNestedMenu(
+      matchedNestedMenu
+    );
+  }, [
+    pathname,
+    isActive,
+    mainItems,
+    toolItems,
+  ]);
+
+  const renderBadge = (
+    item: {
+      pro?: boolean;
+    },
+    active: boolean
+  ) => {
+    if (!item.pro) {
+      return null;
+    }
+
+    return (
+      <span className="ml-auto flex items-center">
+        <span
+          className={`menu-dropdown-badge ${
+            active
+              ? "menu-dropdown-badge-active"
+              : "menu-dropdown-badge-inactive"
+          }`}
+        >
+          pro
+        </span>
+      </span>
+    );
+  };
+
+  const renderMenuItems = (
+    items: NavItem[],
+    section: MenuSection
+  ) => (
     <ul className="flex flex-col gap-4">
-      {items.map((nav, index) => (
-        <li key={nav.name}>
-          {nav.subItems ? (
-            <button
-              type="button"
-              onClick={() => handleSubmenuToggle(index, menuType)}
-              className={`menu-item group ${
-                openSubmenu?.type === menuType && openSubmenu?.index === index
-                  ? "menu-item-active"
-                  : "menu-item-inactive"
-              } cursor-pointer ${
-                !isExpanded && !isHovered
-                  ? "lg:justify-center"
-                  : "lg:justify-start"
-              }`}
-            >
-              <span
-                className={`${
-                  openSubmenu?.type === menuType &&
-                  openSubmenu?.index === index
-                    ? "menu-item-icon-active"
-                    : "menu-item-icon-inactive"
-                }`}
-              >
-                {nav.icon}
-              </span>
+      {items.map((navItem, parentIndex) => {
+        const topMenuOpen = isTopMenuOpen(
+          section,
+          parentIndex
+        );
 
-              {(isExpanded || isHovered || isMobileOpen) && (
-                <span className="menu-item-text"  style={{textAlign:'start'}}>{nav.name}</span>
-              )}
+        const navItemActive =
+          isNavItemActive(navItem);
 
-              {(isExpanded || isHovered || isMobileOpen) && (
-                <ChevronDownIcon
-                  className={`ml-auto h-5 w-5 transition-transform duration-200 ${
-                    openSubmenu?.type === menuType &&
-                    openSubmenu?.index === index
-                      ? "rotate-180 text-brand-500"
-                      : ""
-                  }`}
-                />
-              )}
-            </button>
-          ) : (
-            nav.path && (
-              <Link
-                href={nav.path}
-                className={`menu-item group ${
-                  isActive(nav.path) ? "menu-item-active" : "menu-item-inactive"
+        const topMenuId = `${section}-menu-${parentIndex}`;
+
+        return (
+          <li key={navItem.name}>
+            {navItem.subItems ? (
+              <button
+                type="button"
+                onClick={() =>
+                  handleTopMenuToggle(
+                    parentIndex,
+                    section
+                  )
+                }
+                aria-expanded={topMenuOpen}
+                aria-controls={topMenuId}
+                className={`menu-item group w-full cursor-pointer ${
+                  navItemActive ||
+                  topMenuOpen
+                    ? "menu-item-active"
+                    : "menu-item-inactive"
+                } ${
+                  !isExpanded &&
+                  !isHovered
+                    ? "lg:justify-center"
+                    : "lg:justify-start"
                 }`}
               >
                 <span
-                  className={`${
-                    isActive(nav.path)
+                  className={
+                    navItemActive ||
+                    topMenuOpen
                       ? "menu-item-icon-active"
                       : "menu-item-icon-inactive"
-                  }`}
+                  }
                 >
-                  {nav.icon}
+                  {navItem.icon}
                 </span>
 
-                {(isExpanded || isHovered || isMobileOpen) && (
-                  <span className="menu-item-text" style={{textAlign:'start'}}>{nav.name}</span>
+                {(
+                  isExpanded ||
+                  isHovered ||
+                  isMobileOpen
+                ) && (
+                  <span className="menu-item-text text-left">
+                    {navItem.name}
+                  </span>
+                )}
+
+                {(
+                  isExpanded ||
+                  isHovered ||
+                  isMobileOpen
+                ) && (
+                  <ChevronDownIcon
+                    className={`ml-auto h-5 w-5 transition-transform duration-200 ${
+                      topMenuOpen
+                        ? "rotate-180 text-brand-500"
+                        : ""
+                    }`}
+                  />
+                )}
+              </button>
+            ) : navItem.path ? (
+              <Link
+                href={navItem.path}
+                className={`menu-item group ${
+                  navItemActive
+                    ? "menu-item-active"
+                    : "menu-item-inactive"
+                }`}
+              >
+                <span
+                  className={
+                    navItemActive
+                      ? "menu-item-icon-active"
+                      : "menu-item-icon-inactive"
+                  }
+                >
+                  {navItem.icon}
+                </span>
+
+                {(
+                  isExpanded ||
+                  isHovered ||
+                  isMobileOpen
+                ) && (
+                  <span className="menu-item-text text-left">
+                    {navItem.name}
+                  </span>
                 )}
               </Link>
-            )
-          )}
+            ) : null}
 
-          {nav.subItems && (isExpanded || isHovered || isMobileOpen) && (
-            <div
-              ref={(el) => {
-                subMenuRefs.current[`${menuType}-${index}`] = el;
-              }}
-              className="overflow-hidden transition-all duration-300"
-              style={{
-                height:
-                  openSubmenu?.type === menuType && openSubmenu?.index === index
-                    ? `${subMenuHeight[`${menuType}-${index}`]}px`
-                    : "0px",
-              }}
-            >
-              <ul className="ml-9 mt-2 space-y-1">
-                {nav.subItems.map((subItem) => (
-                  <li key={subItem.name}>
-                    <Link
-                      href={subItem.path}
-                      className={`menu-dropdown-item ${
-                        isActive(subItem.path)
-                          ? "menu-dropdown-item-active"
-                          : "menu-dropdown-item-inactive"
-                      }`}
-                    >
-                      {subItem.name}
+            {navItem.subItems &&
+            (
+              isExpanded ||
+              isHovered ||
+              isMobileOpen
+            ) ? (
+              <div
+                id={topMenuId}
+                className={`grid transition-[grid-template-rows] duration-300 ease-in-out ${
+                  topMenuOpen
+                    ? "grid-rows-[1fr]"
+                    : "grid-rows-[0fr]"
+                }`}
+              >
+                <div className="overflow-hidden">
+                  <ul className="ml-9 mt-2 space-y-1">
+                    {navItem.subItems.map(
+                      (
+                        subItem,
+                        subIndex
+                      ) => {
+                        const subItemActive =
+                          isSubItemActive(
+                            subItem
+                          );
 
-                      <span className="ml-auto flex items-center gap-1">
-                        {/* {subItem.new && (
-                          <span
-                            className={`menu-dropdown-badge ${
-                              isActive(subItem.path)
-                                ? "menu-dropdown-badge-active"
-                                : "menu-dropdown-badge-inactive"
-                            }`}
+                        const nestedMenuOpen =
+                          isNestedMenuOpen(
+                            section,
+                            parentIndex,
+                            subIndex
+                          );
+
+                        const nestedMenuId = `${topMenuId}-submenu-${subIndex}`;
+
+                        if (
+                          subItem.subItems
+                        ) {
+                          return (
+                            <li
+                              key={
+                                subItem.name
+                              }
+                            >
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  handleNestedMenuToggle(
+                                    parentIndex,
+                                    subIndex,
+                                    section
+                                  )
+                                }
+                                aria-expanded={
+                                  nestedMenuOpen
+                                }
+                                aria-controls={
+                                  nestedMenuId
+                                }
+                                className={`menu-dropdown-item flex w-full items-center text-left ${
+                                  subItemActive ||
+                                  nestedMenuOpen
+                                    ? "menu-dropdown-item-active"
+                                    : "menu-dropdown-item-inactive"
+                                }`}
+                              >
+                                <span>
+                                  {
+                                    subItem.name
+                                  }
+                                </span>
+
+                                <ChevronDownIcon
+                                  className={`ml-auto h-4 w-4 transition-transform duration-200 ${
+                                    nestedMenuOpen
+                                      ? "rotate-180 text-brand-500"
+                                      : ""
+                                  }`}
+                                />
+                              </button>
+
+                              <div
+                                id={
+                                  nestedMenuId
+                                }
+                                className={`grid transition-[grid-template-rows] duration-300 ease-in-out ${
+                                  nestedMenuOpen
+                                    ? "grid-rows-[1fr]"
+                                    : "grid-rows-[0fr]"
+                                }`}
+                              >
+                                <div className="overflow-hidden">
+                                  <ul className="ml-3 mt-1 space-y-1 border-l border-gray-200 pl-3 dark:border-gray-800">
+                                    {subItem.subItems.map(
+                                      (
+                                        leafItem
+                                      ) => {
+                                        const leafItemActive =
+                                          isActive(
+                                            leafItem.path
+                                          );
+
+                                        return (
+                                          <li
+                                            key={
+                                              leafItem.path
+                                            }
+                                          >
+                                            <Link
+                                              href={
+                                                leafItem.path
+                                              }
+                                              className={`menu-dropdown-item ${
+                                                leafItemActive
+                                                  ? "menu-dropdown-item-active"
+                                                  : "menu-dropdown-item-inactive"
+                                              }`}
+                                            >
+                                              <span>
+                                                {
+                                                  leafItem.name
+                                                }
+                                              </span>
+
+                                              {renderBadge(
+                                                leafItem,
+                                                leafItemActive
+                                              )}
+                                            </Link>
+                                          </li>
+                                        );
+                                      }
+                                    )}
+                                  </ul>
+                                </div>
+                              </div>
+                            </li>
+                          );
+                        }
+
+                        if (!subItem.path) {
+                          return null;
+                        }
+
+                        return (
+                          <li
+                            key={
+                              subItem.path
+                            }
                           >
-                            new
-                          </span>
-                        )} */}
+                            <Link
+                              href={
+                                subItem.path
+                              }
+                              className={`menu-dropdown-item ${
+                                subItemActive
+                                  ? "menu-dropdown-item-active"
+                                  : "menu-dropdown-item-inactive"
+                              }`}
+                            >
+                              <span>
+                                {
+                                  subItem.name
+                                }
+                              </span>
 
-                        {subItem.pro && (
-                          <span
-                            className={`menu-dropdown-badge ${
-                              isActive(subItem.path)
-                                ? "menu-dropdown-badge-active"
-                                : "menu-dropdown-badge-inactive"
-                            }`}
-                          >
-                            pro
-                          </span>
-                        )}
-                      </span>
-                    </Link>
-                  </li>
-                ))}
-              </ul>
-            </div>
-          )}
-        </li>
-      ))}
+                              {renderBadge(
+                                subItem,
+                                subItemActive
+                              )}
+                            </Link>
+                          </li>
+                        );
+                      }
+                    )}
+                  </ul>
+                </div>
+              </div>
+            ) : null}
+          </li>
+        );
+      })}
     </ul>
   );
 
@@ -620,21 +1099,33 @@ const AppSidebar: React.FC = () => {
         isExpanded || isMobileOpen
           ? "w-[290px]"
           : isHovered
-          ? "w-[290px]"
-          : "w-[90px]"
+            ? "w-[290px]"
+            : "w-[90px]"
       } ${
-        isMobileOpen ? "translate-x-0" : "-translate-x-full"
+        isMobileOpen
+          ? "translate-x-0"
+          : "-translate-x-full"
       } lg:translate-x-0`}
-      onMouseEnter={() => !isExpanded && setIsHovered(true)}
-      onMouseLeave={() => setIsHovered(false)}
+      onMouseEnter={() => {
+        if (!isExpanded) {
+          setIsHovered(true);
+        }
+      }}
+      onMouseLeave={() =>
+        setIsHovered(false)
+      }
     >
       <div
         className={`flex py-8 ${
-          !isExpanded && !isHovered ? "lg:justify-center" : "justify-start"
+          !isExpanded && !isHovered
+            ? "lg:justify-center"
+            : "justify-start"
         }`}
       >
         <Link href={logoLink}>
-          {isExpanded || isHovered || isMobileOpen ? (
+          {isExpanded ||
+          isHovered ||
+          isMobileOpen ? (
             <>
               <Image
                 className="dark:hidden"
@@ -669,37 +1160,49 @@ const AppSidebar: React.FC = () => {
             <div>
               <h2
                 className={`mb-4 flex text-xs uppercase leading-[20px] text-gray-400 ${
-                  !isExpanded && !isHovered
+                  !isExpanded &&
+                  !isHovered
                     ? "lg:justify-center"
                     : "justify-start"
                 }`}
               >
-                {isExpanded || isHovered || isMobileOpen ? (
+                {isExpanded ||
+                isHovered ||
+                isMobileOpen ? (
                   mainHeading
                 ) : (
                   <HorizontaLDots />
                 )}
               </h2>
 
-              {renderMenuItems(mainItems, "main")}
+              {renderMenuItems(
+                mainItems,
+                "main"
+              )}
             </div>
 
             <div>
               <h2
                 className={`mb-4 flex text-xs uppercase leading-[20px] text-gray-400 ${
-                  !isExpanded && !isHovered
+                  !isExpanded &&
+                  !isHovered
                     ? "lg:justify-center"
                     : "justify-start"
                 }`}
               >
-                {isExpanded || isHovered || isMobileOpen ? (
+                {isExpanded ||
+                isHovered ||
+                isMobileOpen ? (
                   toolsHeading
                 ) : (
                   <HorizontaLDots />
                 )}
               </h2>
 
-              {renderMenuItems(toolItems, "tools")}
+              {renderMenuItems(
+                toolItems,
+                "tools"
+              )}
             </div>
           </div>
         </nav>

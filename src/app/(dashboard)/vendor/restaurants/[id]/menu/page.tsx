@@ -1,8 +1,9 @@
 import Link from "next/link";
 import { redirect } from "next/navigation";
+
+import RestaurantMenuItemsManager from "@/components/vendor/restaurants/RestaurantMenuItemsManager";
 import { getCurrentUser } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
-import RestaurantMenuItemsManager from "@/components/vendor/restaurants/RestaurantMenuItemsManager";
 
 export const dynamic = "force-dynamic";
 
@@ -51,6 +52,7 @@ export default async function VendorRestaurantMenuPage({
       name: true,
       currency: true,
       status: true,
+
       menuItems: {
         orderBy: [
           {
@@ -74,9 +76,24 @@ export default async function VendorRestaurantMenuPage({
     name: menuItem.name,
     slug: menuItem.slug,
     description: menuItem.description,
+
+    /*
+     * These fields must be passed to the client component.
+     * Otherwise, Combo menus are incorrectly treated as Regular
+     * menus after a page reload or server-component rerender.
+     */
+    menuType: menuItem.menuType,
+    validFrom: menuItem.validFrom
+      ? menuItem.validFrom.toISOString()
+      : null,
+    validUntil: menuItem.validUntil
+      ? menuItem.validUntil.toISOString()
+      : null,
+
     price: menuItem.price.toString(),
     currency: menuItem.currency,
     image: menuItem.image,
+    images: menuItem.images,
     isActive: menuItem.isActive,
     sortOrder: menuItem.sortOrder,
     createdAt: menuItem.createdAt.toISOString(),
@@ -96,8 +113,8 @@ export default async function VendorRestaurantMenuPage({
           </h1>
 
           <p className="mt-1 text-sm text-gray-500 dark:text-gray-400">
-            Create menu or package options that customers can select before
-            checkout.
+            Create Regular menus or time-limited Combo packages that
+            customers can select before checkout.
           </p>
         </div>
 

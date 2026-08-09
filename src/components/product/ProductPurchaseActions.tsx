@@ -16,6 +16,18 @@ type ProductPurchaseActionsProps = {
   variants?: MarketplaceProductVariant[];
 };
 
+type PendingAction = "cart" | "buy" | null;
+
+type ActionMessage = {
+  type: "success" | "error";
+  text: string;
+} | null;
+
+type AddToCartAction = {
+  action: "cart" | "buy";
+  redirectPath: "/cart" | "/checkout";
+};
+
 function normalizeValue(value: string) {
   return value.trim().toLowerCase();
 }
@@ -74,6 +86,14 @@ function getMatchingVariant(
   );
 }
 
+function getCurrentRedirectPath() {
+  if (typeof window === "undefined") {
+    return "/products";
+  }
+
+  return `${window.location.pathname}${window.location.search}`;
+}
+
 export default function ProductPurchaseActions({
   productId,
   stock,
@@ -106,7 +126,10 @@ export default function ProductPurchaseActions({
   >(() => getInitialSelections(activeOptions, activeVariants));
 
   const [quantity, setQuantity] = useState(1);
-  const [isLoading, setIsLoading] = useState(false);
+  const [pendingAction, setPendingAction] = useState<PendingAction>(null);
+  const [message, setMessage] = useState<ActionMessage>(null);
+
+  const isLoading = pendingAction !== null;
 
   const selectedVariant = useMemo(
     () => getMatchingVariant(selectedOptions, activeOptions, activeVariants),
@@ -138,7 +161,10 @@ export default function ProductPurchaseActions({
   }, [maxQuantity]);
 
   function refreshCartState() {
-    window.dispatchEvent(new Event("cart-updated"));
+    if (typeof window !== "undefined") {
+      window.dispatchEvent(new Event("cart-updated"));
+    }
+
     router.refresh();
   }
 
@@ -149,6 +175,7 @@ export default function ProductPurchaseActions({
     }));
 
     setQuantity(1);
+    setMessage(null);
   }
 
   function decreaseQuantity() {
@@ -171,19 +198,34 @@ export default function ProductPurchaseActions({
     });
   }
 
-  async function addToCart(redirectToCart = false) {
+  async function addToCart({ action, redirectPath }: AddToCartAction) {
+    if (!productId) {
+      setMessage({
+        type: "error",
+        text: "Product information is missing. Please refresh the page and try again.",
+      });
+      return;
+    }
+
     if (hasVariations && !selectedVariant) {
-      alert("Please select an available product variation.");
+      setMessage({
+        type: "error",
+        text: "Please select an available product variation.",
+      });
       return;
     }
 
     if (!canAddToCart) {
-      alert("This selection is currently out of stock.");
+      setMessage({
+        type: "error",
+        text: "This selection is currently out of stock.",
+      });
       return;
     }
 
     try {
-      setIsLoading(true);
+      setPendingAction(action);
+      setMessage(null);
 
       const response = await fetch("/api/cart/add", {
         method: "POST",
@@ -193,7 +235,7 @@ export default function ProductPurchaseActions({
         credentials: "include",
         body: JSON.stringify({
           productId,
-          variantId: selectedVariant?.id,
+          variantId: selectedVariant?.id || null,
           quantity,
         }),
       });
@@ -201,28 +243,30 @@ export default function ProductPurchaseActions({
       const data = await response.json().catch(() => null);
 
       if (response.status === 401) {
-        router.push("/login");
+        const currentPath = getCurrentRedirectPath();
+        router.push(`/login?redirect=${encodeURIComponent(currentPath)}`);
         return;
       }
 
-      if (!response.ok) {
-        alert(data?.message || "Unable to add product to cart.");
+      if (!response.ok || !data?.success) {
+        setMessage({
+          type: "error",
+          text: data?.message || "Unable to add product to cart.",
+        });
         return;
       }
 
       refreshCartState();
-
-      if (redirectToCart) {
-        router.push("/cart");
-        return;
-      }
-
-      alert("Product added to cart successfully.");
+      router.push(redirectPath);
     } catch (error) {
       console.error("ADD_TO_CART_ERROR", error);
-      alert("Something went wrong. Please try again.");
+
+      setMessage({
+        type: "error",
+        text: "Something went wrong. Please try again.",
+      });
     } finally {
-      setIsLoading(false);
+      setPendingAction(null);
     }
   }
 
@@ -325,6 +369,18 @@ export default function ProductPurchaseActions({
         </div>
       ) : null}
 
+      {message ? (
+        <div
+          className={
+            message.type === "success"
+              ? "mt-5 rounded-2xl border border-green-200 bg-green-50 px-4 py-3 text-sm text-green-700"
+              : "mt-5 rounded-2xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700"
+          }
+        >
+          {message.text}
+        </div>
+      ) : null}
+
       <div className="mt-6 flex flex-col gap-3 sm:flex-row sm:items-center">
         <div className="flex w-fit items-center rounded-full bg-gray-100">
           <button
@@ -352,11 +408,16 @@ export default function ProductPurchaseActions({
 
         <button
           type="button"
-          onClick={() => addToCart(false)}
+          onClick={() =>
+            addToCart({
+              action: "cart",
+              redirectPath: "/cart",
+            })
+          }
           disabled={isLoading || !canAddToCart}
           className="flex-1 rounded-full bg-gray-200 px-8 py-3 text-sm font-medium text-gray-900 transition hover:bg-gray-300 disabled:cursor-not-allowed disabled:opacity-60"
         >
-          {isLoading ? "Adding..." : "Add To Cart"}
+          {pendingAction === "cart" ? "Adding..." : "Add To Cart"}
         </button>
       </div>
 
@@ -366,11 +427,16 @@ export default function ProductPurchaseActions({
 
       <button
         type="button"
-        onClick={() => addToCart(true)}
+        onClick={() =>
+          addToCart({
+            action: "buy",
+            redirectPath: "/checkout",
+          })
+        }
         disabled={isLoading || !canAddToCart}
         className="mt-4 block w-full rounded-full bg-black py-3 text-center text-sm font-medium text-white transition hover:bg-gray-900 disabled:cursor-not-allowed disabled:opacity-60"
       >
-        {isLoading ? "Please wait..." : "Buy It Now"}
+        {pendingAction === "buy" ? "Please wait..." : "Buy It Now"}
       </button>
     </div>
   );

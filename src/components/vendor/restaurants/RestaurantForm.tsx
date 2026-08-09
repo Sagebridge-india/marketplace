@@ -1,20 +1,31 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useState } from "react";
+import { useRef, useState } from "react";
+import type { ChangeEvent, DragEvent } from "react";
+
+import type { ContentLimits } from "@/lib/content-limits";
 import {
-  ImagePlus,
   Loader2,
   MapPin,
   Trash2,
   UploadCloud,
 } from "lucide-react";
 
+type RestaurantSpecificationRow = {
+  id: string;
+  label: string;
+  value: string;
+};
+
 type RestaurantFormData = {
   id?: string;
   name?: string;
   description?: string | null;
   shortDescription?: string | null;
+  specifications?: unknown;
+  exchangePolicy?: string | null;
+  refundPolicy?: string | null;
   phone?: string | null;
   email?: string | null;
   website?: string | null;
@@ -49,10 +60,106 @@ type RestaurantFormData = {
   status?: string;
 };
 
+type VendorAddressData = {
+  address?: string | null;
+  addressLine1?: string | null;
+  addressLine2?: string | null;
+  country?: string | null;
+  state?: string | null;
+  city?: string | null;
+  zipCode?: string | null;
+};
+
+type RestaurantLocationFormState = {
+  address: string;
+  addressLine1: string;
+  addressLine2: string;
+  country: string;
+  state: string;
+  city: string;
+  area: string;
+  zipCode: string;
+  latitude: string;
+  longitude: string;
+};
+
 type RestaurantFormProps = {
   mode: "create" | "edit";
   initialData?: RestaurantFormData | null;
+  vendorAddress?: VendorAddressData | null;
+  maxImageUploadSizeMb?: number;
+  contentLimits: ContentLimits;
 };
+
+const ACCEPTED_IMAGE_TYPES = new Set([
+  "image/jpeg",
+  "image/png",
+  "image/webp",
+  "image/gif",
+  "image/avif",
+]);
+
+function createSpecificationId() {
+  return `specification-${Date.now()}-${Math.random()
+    .toString(36)
+    .slice(2)}`;
+}
+
+function createSpecificationRow(): RestaurantSpecificationRow {
+  return {
+    id: createSpecificationId(),
+    label: "",
+    value: "",
+  };
+}
+
+function getInitialSpecificationRows(
+  value: unknown
+): RestaurantSpecificationRow[] {
+  if (!Array.isArray(value)) {
+    return [createSpecificationRow()];
+  }
+
+  const rows = value
+    .map((item, index) => {
+      if (!item || typeof item !== "object") {
+        return null;
+      }
+
+      const row = item as Record<string, unknown>;
+      const label = String(row.label || "").trim();
+      const specificationValue = String(row.value || "").trim();
+
+      if (!label && !specificationValue) {
+        return null;
+      }
+
+      return {
+        id: `initial-specification-${index}`,
+        label,
+        value: specificationValue,
+      };
+    })
+    .filter(
+      (item): item is RestaurantSpecificationRow =>
+        item !== null
+    );
+
+  return rows.length > 0
+    ? rows
+    : [createSpecificationRow()];
+}
+
+function getCleanSpecifications(
+  rows: RestaurantSpecificationRow[]
+) {
+  return rows
+    .map((row) => ({
+      label: row.label.trim(),
+      value: row.value.trim(),
+    }))
+    .filter((row) => row.label && row.value);
+}
 
 function getImageList(value: string) {
   return value
@@ -108,24 +215,88 @@ function getNullablePositiveNumber(value: string) {
   return numberValue;
 }
 
+function normalizeAddressValue(value: string | null | undefined) {
+  return String(value || "").trim();
+}
+
+function hasVendorAddress(vendorAddress: VendorAddressData | null | undefined) {
+  if (!vendorAddress) {
+    return false;
+  }
+
+  return [
+    vendorAddress.address,
+    vendorAddress.addressLine1,
+    vendorAddress.addressLine2,
+    vendorAddress.country,
+    vendorAddress.state,
+    vendorAddress.city,
+    vendorAddress.zipCode,
+  ].some((value) => Boolean(normalizeAddressValue(value)));
+}
+
+function getVendorFullAddress(vendorAddress: VendorAddressData) {
+  const fullAddress = normalizeAddressValue(vendorAddress.address);
+
+  if (fullAddress) {
+    return fullAddress;
+  }
+
+  return [
+    vendorAddress.addressLine1,
+    vendorAddress.addressLine2,
+    vendorAddress.city,
+    vendorAddress.state,
+    vendorAddress.country,
+    vendorAddress.zipCode,
+  ]
+    .map((value) => normalizeAddressValue(value))
+    .filter(Boolean)
+    .join(", ");
+}
+
 export default function RestaurantForm({
   mode,
   initialData,
+  vendorAddress,
+  maxImageUploadSizeMb,
+  contentLimits,
 }: RestaurantFormProps) {
   const router = useRouter();
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+  const maximumImageUploadSizeMb =
+    typeof maxImageUploadSizeMb === "number" &&
+    Number.isFinite(maxImageUploadSizeMb) &&
+    maxImageUploadSizeMb >= 1 &&
+    maxImageUploadSizeMb <= 50
+      ? maxImageUploadSizeMb
+      : 5;
+
+  const maximumImageUploadSizeBytes =
+    maximumImageUploadSizeMb * 1024 * 1024;
 
   const [saving, setSaving] = useState(false);
   const [deleting, setDeleting] = useState(false);
-  const [uploadingLogo, setUploadingLogo] = useState(false);
-  const [uploadingCover, setUploadingCover] = useState(false);
-  const [uploadingGallery, setUploadingGallery] = useState(false);
+  const [uploadingImages, setUploadingImages] = useState(false);
+  const [isDraggingImages, setIsDraggingImages] = useState(false);
+  const [imageMessage, setImageMessage] = useState("");
+  const [imageError, setImageError] = useState("");
   const [locating, setLocating] = useState(false);
   const [locationMessage, setLocationMessage] = useState("");
+  const [usingVendorAddress, setUsingVendorAddress] = useState(false);
+  const previousLocationRef = useRef<RestaurantLocationFormState | null>(null);
+
+  const [specifications, setSpecifications] = useState<
+    RestaurantSpecificationRow[]
+  >(() => getInitialSpecificationRows(initialData?.specifications));
 
   const [form, setForm] = useState({
     name: initialData?.name || "",
     shortDescription: initialData?.shortDescription || "",
     description: initialData?.description || "",
+    exchangePolicy: initialData?.exchangePolicy || "",
+    refundPolicy: initialData?.refundPolicy || "",
 
     phone: initialData?.phone || "",
     email: initialData?.email || "",
@@ -193,6 +364,96 @@ export default function RestaurantForm({
     }));
   }
 
+  function addSpecificationRow() {
+    setSpecifications((currentRows) => [
+      ...currentRows,
+      createSpecificationRow(),
+    ]);
+  }
+
+  function updateSpecificationRow(
+    id: string,
+    field: "label" | "value",
+    value: string
+  ) {
+    setSpecifications((currentRows) =>
+      currentRows.map((row) =>
+        row.id === id
+          ? {
+              ...row,
+              [field]: value,
+            }
+          : row
+      )
+    );
+  }
+
+  function removeSpecificationRow(id: string) {
+    setSpecifications((currentRows) => {
+      const nextRows = currentRows.filter(
+        (row) => row.id !== id
+      );
+
+      return nextRows.length > 0
+        ? nextRows
+        : [createSpecificationRow()];
+    });
+  }
+
+  function handleUseVendorAddress(checked: boolean) {
+    setLocationMessage("");
+
+    if (checked) {
+      if (!vendorAddress || !hasVendorAddress(vendorAddress)) {
+        setLocationMessage(
+          "No vendor address is available. Please update the address in your vendor profile first."
+        );
+        return;
+      }
+
+      previousLocationRef.current = {
+        address: form.address,
+        addressLine1: form.addressLine1,
+        addressLine2: form.addressLine2,
+        country: form.country,
+        state: form.state,
+        city: form.city,
+        area: form.area,
+        zipCode: form.zipCode,
+        latitude: form.latitude,
+        longitude: form.longitude,
+      };
+
+      setForm((previousForm) => ({
+        ...previousForm,
+        address: getVendorFullAddress(vendorAddress),
+        addressLine1: normalizeAddressValue(vendorAddress.addressLine1),
+        addressLine2: normalizeAddressValue(vendorAddress.addressLine2),
+        country: normalizeAddressValue(vendorAddress.country),
+        state: normalizeAddressValue(vendorAddress.state),
+        city: normalizeAddressValue(vendorAddress.city),
+        zipCode: normalizeAddressValue(vendorAddress.zipCode),
+      }));
+
+      setUsingVendorAddress(true);
+      setLocationMessage("The vendor address has been applied successfully.");
+      return;
+    }
+
+    const previousLocation = previousLocationRef.current;
+
+    if (previousLocation) {
+      setForm((previousForm) => ({
+        ...previousForm,
+        ...previousLocation,
+      }));
+    }
+
+    previousLocationRef.current = null;
+    setUsingVendorAddress(false);
+    setLocationMessage("The previous restaurant address has been restored.");
+  }
+
   function handleUseCurrentLocation() {
     setLocationMessage("");
 
@@ -249,17 +510,19 @@ export default function RestaurantForm({
   async function uploadImages(files: File[]) {
     const formData = new FormData();
 
+    formData.append("folder", "restaurants");
+
     files.forEach((file) => {
       formData.append("files", file);
     });
 
-    const response = await fetch("/api/upload/restaurant-image", {
+    const response = await fetch("/api/upload", {
       method: "POST",
       credentials: "include",
       body: formData,
     });
 
-    const data = await response.json();
+    const data = await response.json().catch(() => ({}));
 
     if (response.status === 401) {
       router.push("/login");
@@ -267,71 +530,231 @@ export default function RestaurantForm({
     }
 
     if (!response.ok) {
-      throw new Error(data.message || "Unable to upload the image.");
+      throw new Error(
+        data.message || "Unable to upload the selected images."
+      );
     }
 
-    return data.urls as string[];
+    return Array.isArray(data.urls)
+      ? data.urls.filter(
+          (url: unknown): url is string =>
+            typeof url === "string" && Boolean(url.trim())
+        )
+      : [];
   }
 
-  async function handleSingleImageUpload(
-    field: "logo" | "coverImage",
-    file: File | undefined
+  function validateImageFiles(files: File[]) {
+    const unsupportedFile = files.find(
+      (file) => !ACCEPTED_IMAGE_TYPES.has(file.type)
+    );
+
+    if (unsupportedFile) {
+      setImageMessage("");
+      setImageError(
+        "Only JPG, PNG, WEBP, GIF and AVIF image files are supported."
+      );
+      return false;
+    }
+
+    const oversizedFile = files.find(
+      (file) => file.size > maximumImageUploadSizeBytes
+    );
+
+    if (oversizedFile) {
+      setImageMessage("");
+      setImageError(
+        `Each image must be ${maximumImageUploadSizeMb} MB or smaller.`
+      );
+      return false;
+    }
+
+    return true;
+  }
+
+  async function processSelectedImages(files: File[]) {
+    if (!files.length || uploadingImages) {
+      return;
+    }
+
+    if (!validateImageFiles(files)) {
+      return;
+    }
+
+    try {
+      setUploadingImages(true);
+      setImageMessage("");
+      setImageError("");
+
+      const uploadedUrls = await uploadImages(files);
+
+      if (!uploadedUrls.length) {
+        setImageError(
+          "The upload completed, but no image was returned."
+        );
+        return;
+      }
+
+      setForm((previousForm) => {
+        const existingGallery = getImageList(previousForm.images);
+
+        return {
+          ...previousForm,
+          coverImage:
+            previousForm.coverImage || uploadedUrls[0] || "",
+          images: Array.from(
+            new Set([...existingGallery, ...uploadedUrls])
+          ).join(", "),
+        };
+      });
+
+      setImageMessage(
+        `${uploadedUrls.length} image${
+          uploadedUrls.length === 1 ? "" : "s"
+        } uploaded successfully.`
+      );
+    } catch (error) {
+      console.error(
+        "RESTAURANT_IMAGE_UPLOAD_ERROR",
+        error
+      );
+
+      setImageError(
+        error instanceof Error
+          ? error.message
+          : "Unable to upload the selected images."
+      );
+    } finally {
+      setUploadingImages(false);
+    }
+  }
+
+  async function handleImageInputChange(
+    event: ChangeEvent<HTMLInputElement>
   ) {
-    if (!file) {
-      return;
-    }
+    const files = Array.from(event.target.files || []);
 
-    try {
-      if (field === "logo") {
-        setUploadingLogo(true);
-      }
-
-      if (field === "coverImage") {
-        setUploadingCover(true);
-      }
-
-      const urls = await uploadImages([file]);
-
-      if (urls[0]) {
-        updateField(field, urls[0]);
-      }
-    } catch (error) {
-      alert(error instanceof Error ? error.message : "Image upload failed.");
-    } finally {
-      setUploadingLogo(false);
-      setUploadingCover(false);
-    }
+    await processSelectedImages(files);
+    event.target.value = "";
   }
 
-  async function handleGalleryUpload(files: FileList | null) {
-    if (!files || files.length === 0) {
-      return;
-    }
-
-    try {
-      setUploadingGallery(true);
-
-      const uploadedUrls = await uploadImages(Array.from(files));
-      const oldImages = getImageList(form.images);
-      const newImages = [...oldImages, ...uploadedUrls];
-
-      updateField("images", newImages.join(", "));
-    } catch (error) {
-      alert(error instanceof Error ? error.message : "Gallery upload failed.");
-    } finally {
-      setUploadingGallery(false);
-    }
+  function handleImageDragOver(
+    event: DragEvent<HTMLDivElement>
+  ) {
+    event.preventDefault();
+    setIsDraggingImages(true);
   }
 
-  function removeGalleryImage(url: string) {
-    const images = getImageList(form.images).filter((item) => item !== url);
+  function handleImageDragLeave(
+    event: DragEvent<HTMLDivElement>
+  ) {
+    event.preventDefault();
+    setIsDraggingImages(false);
+  }
 
-    updateField("images", images.join(", "));
+  async function handleImageDrop(
+    event: DragEvent<HTMLDivElement>
+  ) {
+    event.preventDefault();
+    setIsDraggingImages(false);
+
+    await processSelectedImages(
+      Array.from(event.dataTransfer.files || [])
+    );
+  }
+
+  function makeCoverImage(image: string) {
+    updateField("coverImage", image);
+  }
+
+  function makeLogoImage(image: string) {
+    updateField("logo", image);
+  }
+
+  function toggleGalleryImage(image: string) {
+    const currentGallery = getImageList(form.images);
+    const isGalleryImage = currentGallery.includes(image);
+
+    const nextGallery = isGalleryImage
+      ? currentGallery.filter(
+          (currentImage) => currentImage !== image
+        )
+      : [...currentGallery, image];
+
+    updateField(
+      "images",
+      Array.from(new Set(nextGallery)).join(", ")
+    );
+  }
+
+  function removeRestaurantImage(image: string) {
+    setForm((previousForm) => ({
+      ...previousForm,
+      logo:
+        previousForm.logo === image
+          ? ""
+          : previousForm.logo,
+      coverImage:
+        previousForm.coverImage === image
+          ? ""
+          : previousForm.coverImage,
+      images: getImageList(previousForm.images)
+        .filter(
+          (currentImage) => currentImage !== image
+        )
+        .join(", "),
+    }));
   }
 
   async function handleSubmit(status: "DRAFT" | "PENDING_APPROVAL") {
     if (!form.name.trim()) {
       alert("Restaurant name is required.");
+      return;
+    }
+
+    if (
+      form.shortDescription.trim().length >
+      contentLimits.shortDescription
+    ) {
+      alert(
+        `Restaurant short description cannot exceed ${contentLimits.shortDescription} characters.`
+      );
+      return;
+    }
+
+    if (
+      form.description.trim().length >
+      contentLimits.description
+    ) {
+      alert(
+        `Restaurant description cannot exceed ${contentLimits.description} characters.`
+      );
+      return;
+    }
+
+    if (
+      form.exchangePolicy.trim().length >
+      contentLimits.exchangePolicy
+    ) {
+      alert(
+        `Restaurant exchange policy cannot exceed ${contentLimits.exchangePolicy} characters.`
+      );
+      return;
+    }
+
+    if (
+      form.refundPolicy.trim().length >
+      contentLimits.refundPolicy
+    ) {
+      alert(
+        `Restaurant refund policy cannot exceed ${contentLimits.refundPolicy} characters.`
+      );
+      return;
+    }
+
+    if (uploadingImages) {
+      alert(
+        "Please wait until all image uploads are complete."
+      );
       return;
     }
 
@@ -363,6 +786,9 @@ export default function RestaurantForm({
         name: form.name.trim(),
         shortDescription: form.shortDescription.trim(),
         description: form.description.trim(),
+        specifications: getCleanSpecifications(specifications),
+        exchangePolicy: form.exchangePolicy.trim(),
+        refundPolicy: form.refundPolicy.trim(),
         phone: form.phone.trim(),
         email: form.email.trim(),
         website: form.website.trim(),
@@ -487,7 +913,21 @@ export default function RestaurantForm({
   }
 
   const galleryImages = getImageList(form.images);
-  const showMapPreview = hasValidCoordinates(form.latitude, form.longitude);
+
+  const restaurantImages = Array.from(
+    new Set(
+      [
+        form.coverImage,
+        form.logo,
+        ...galleryImages,
+      ].filter(Boolean)
+    )
+  );
+
+  const showMapPreview = hasValidCoordinates(
+    form.latitude,
+    form.longitude
+  );
 
   return (
     <div className="rounded-2xl border border-gray-200 bg-white p-6 shadow-sm">
@@ -573,12 +1013,18 @@ export default function RestaurantForm({
               <input
                 type="text"
                 value={form.shortDescription}
+                maxLength={contentLimits.shortDescription}
                 onChange={(event) =>
                   updateField("shortDescription", event.target.value)
                 }
                 className="h-11 w-full rounded-xl border border-gray-300 px-4 text-sm outline-none focus:border-black"
                 placeholder="Brief introduction for restaurant cards"
               />
+
+              <p className="mt-1 text-right text-xs text-gray-400">
+                {form.shortDescription.length}/
+                {contentLimits.shortDescription}
+              </p>
             </div>
 
             <div className="md:col-span-2">
@@ -588,174 +1034,348 @@ export default function RestaurantForm({
 
               <textarea
                 value={form.description}
+                maxLength={contentLimits.description}
                 onChange={(event) =>
                   updateField("description", event.target.value)
                 }
                 className="min-h-28 w-full rounded-xl border border-gray-300 px-4 py-3 text-sm outline-none focus:border-black"
                 placeholder="Write a detailed description of this restaurant."
               />
+
+              <p className="mt-1 text-right text-xs text-gray-400">
+                {form.description.length}/
+                {contentLimits.description}
+              </p>
             </div>
           </div>
         </section>
 
         <section>
-          <h3 className="mb-4 text-sm font-bold uppercase tracking-wide text-gray-700">
-            Images and Cuisine
-          </h3>
+          <div className="mb-4">
+            <h3 className="text-sm font-bold uppercase tracking-wide text-gray-700">
+              Customer-facing Information
+            </h3>
 
-          <div className="grid gap-5 md:grid-cols-2">
+            <p className="mt-1 text-sm text-gray-500">
+              Add restaurant specifications and the exchange and refund policies
+              shown on the public restaurant detail page.
+            </p>
+          </div>
+
+          <div className="space-y-6">
             <div>
-              <label className="mb-2 block text-sm font-medium text-gray-700">
-                Restaurant Logo
-              </label>
+              <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
+                <label className="text-sm font-medium text-gray-700">
+                  Specifications
+                </label>
 
-              <label className="flex min-h-40 cursor-pointer flex-col items-center justify-center rounded-2xl border border-dashed border-gray-300 bg-gray-50 p-4 text-center transition hover:bg-gray-100">
-                {form.logo ? (
-                  <img
-                    src={form.logo}
-                    alt="Restaurant logo"
-                    className="h-28 w-28 rounded-2xl object-cover"
-                  />
-                ) : (
-                  <>
-                    <UploadCloud className="mb-2 h-8 w-8 text-gray-500" />
-
-                    <span className="text-sm font-semibold text-gray-700">
-                      {uploadingLogo ? "Uploading..." : "Upload Logo"}
-                    </span>
-
-                    <span className="mt-1 text-xs text-gray-500">
-                      JPG, PNG, or WEBP up to 5 MB
-                    </span>
-                  </>
-                )}
-
-                <input
-                  type="file"
-                  accept="image/*"
-                  className="hidden"
-                  disabled={uploadingLogo}
-                  onChange={(event) =>
-                    handleSingleImageUpload("logo", event.target.files?.[0])
-                  }
-                />
-              </label>
-
-              {form.logo && (
                 <button
                   type="button"
-                  onClick={() => updateField("logo", "")}
-                  className="mt-2 text-xs font-semibold text-red-600"
+                  onClick={addSpecificationRow}
+                  className="rounded-full border border-gray-300 px-4 py-2 text-xs font-semibold text-gray-700 transition hover:bg-gray-100"
                 >
-                  Remove Logo
+                  Add Specification
                 </button>
-              )}
-            </div>
+              </div>
 
-            <div>
-              <label className="mb-2 block text-sm font-medium text-gray-700">
-                Cover Image
-              </label>
+              <div className="space-y-3">
+                {specifications.map((specification, index) => (
+                  <div
+                    key={specification.id}
+                    className="grid gap-3 rounded-xl border border-gray-200 bg-gray-50 p-4 md:grid-cols-[minmax(0,0.8fr)_minmax(0,1.2fr)_auto] md:items-end"
+                  >
+                    <div>
+                      <label className="mb-1 block text-xs font-medium text-gray-600">
+                        Label {index + 1}
+                      </label>
+                      <input
+                        type="text"
+                        value={specification.label}
+                        onChange={(event) =>
+                          updateSpecificationRow(
+                            specification.id,
+                            "label",
+                            event.target.value
+                          )
+                        }
+                        className="h-11 w-full rounded-xl border border-gray-300 bg-white px-4 text-sm outline-none focus:border-black"
+                        placeholder="Example: Cuisine"
+                      />
+                    </div>
 
-              <label className="flex min-h-40 cursor-pointer flex-col items-center justify-center rounded-2xl border border-dashed border-gray-300 bg-gray-50 p-4 text-center transition hover:bg-gray-100">
-                {form.coverImage ? (
-                  <img
-                    src={form.coverImage}
-                    alt="Restaurant cover"
-                    className="h-32 w-full rounded-2xl object-cover"
-                  />
-                ) : (
-                  <>
-                    <UploadCloud className="mb-2 h-8 w-8 text-gray-500" />
+                    <div>
+                      <label className="mb-1 block text-xs font-medium text-gray-600">
+                        Value
+                      </label>
+                      <input
+                        type="text"
+                        value={specification.value}
+                        onChange={(event) =>
+                          updateSpecificationRow(
+                            specification.id,
+                            "value",
+                            event.target.value
+                          )
+                        }
+                        className="h-11 w-full rounded-xl border border-gray-300 bg-white px-4 text-sm outline-none focus:border-black"
+                        placeholder="Example: Indian, Continental"
+                      />
+                    </div>
 
-                    <span className="text-sm font-semibold text-gray-700">
-                      {uploadingCover ? "Uploading..." : "Upload Cover Image"}
-                    </span>
-
-                    <span className="mt-1 text-xs text-gray-500">
-                      JPG, PNG, or WEBP up to 5 MB
-                    </span>
-                  </>
-                )}
-
-                <input
-                  type="file"
-                  accept="image/*"
-                  className="hidden"
-                  disabled={uploadingCover}
-                  onChange={(event) =>
-                    handleSingleImageUpload(
-                      "coverImage",
-                      event.target.files?.[0]
-                    )
-                  }
-                />
-              </label>
-
-              {form.coverImage && (
-                <button
-                  type="button"
-                  onClick={() => updateField("coverImage", "")}
-                  className="mt-2 text-xs font-semibold text-red-600"
-                >
-                  Remove Cover Image
-                </button>
-              )}
-            </div>
-
-            <div className="md:col-span-2">
-              <label className="mb-2 block text-sm font-medium text-gray-700">
-                Gallery Images
-              </label>
-
-              <label className="flex min-h-32 cursor-pointer flex-col items-center justify-center rounded-2xl border border-dashed border-gray-300 bg-gray-50 p-4 text-center transition hover:bg-gray-100">
-                <ImagePlus className="mb-2 h-8 w-8 text-gray-500" />
-
-                <span className="text-sm font-semibold text-gray-700">
-                  {uploadingGallery ? "Uploading..." : "Upload Gallery Images"}
-                </span>
-
-                <span className="mt-1 text-xs text-gray-500">
-                  You can select multiple images at once.
-                </span>
-
-                <input
-                  type="file"
-                  accept="image/*"
-                  multiple
-                  className="hidden"
-                  disabled={uploadingGallery}
-                  onChange={(event) => handleGalleryUpload(event.target.files)}
-                />
-              </label>
-
-              {galleryImages.length > 0 && (
-                <div className="mt-4 grid grid-cols-2 gap-4 md:grid-cols-5">
-                  {galleryImages.map((image) => (
-                    <div
-                      key={image}
-                      className="group relative h-28 overflow-hidden rounded-2xl bg-gray-100"
+                    <button
+                      type="button"
+                      onClick={() =>
+                        removeSpecificationRow(specification.id)
+                      }
+                      className="inline-flex h-11 items-center justify-center gap-2 rounded-xl border border-red-200 bg-white px-4 text-sm font-medium text-red-600 transition hover:bg-red-50"
+                      aria-label={`Remove specification ${index + 1}`}
                     >
+                      <Trash2 className="h-4 w-4" />
+                      Remove
+                    </button>
+                  </div>
+                ))}
+              </div>
+
+              <p className="mt-2 text-xs text-gray-500">
+                Rows with a missing label or value are ignored when the restaurant
+                is saved.
+              </p>
+            </div>
+
+            <div>
+              <label className="mb-1 block text-sm font-medium text-gray-700">
+                Exchange Policy
+              </label>
+              <textarea
+                value={form.exchangePolicy}
+                maxLength={contentLimits.exchangePolicy}
+                onChange={(event) =>
+                  updateField("exchangePolicy", event.target.value)
+                }
+                className="min-h-28 w-full rounded-xl border border-gray-300 px-4 py-3 text-sm outline-none focus:border-black"
+                placeholder="Add the restaurant exchange or modification policy."
+              />
+              <p className="mt-1 text-right text-xs text-gray-400">
+                {form.exchangePolicy.length}/{contentLimits.exchangePolicy}
+              </p>
+            </div>
+
+            <div>
+              <label className="mb-1 block text-sm font-medium text-gray-700">
+                Refund Policy
+              </label>
+              <textarea
+                value={form.refundPolicy}
+                maxLength={contentLimits.refundPolicy}
+                onChange={(event) =>
+                  updateField("refundPolicy", event.target.value)
+                }
+                className="min-h-28 w-full rounded-xl border border-gray-300 px-4 py-3 text-sm outline-none focus:border-black"
+                placeholder="Add the restaurant refund policy."
+              />
+              <p className="mt-1 text-right text-xs text-gray-400">
+                {form.refundPolicy.length}/{contentLimits.refundPolicy}
+              </p>
+            </div>
+          </div>
+        </section>
+
+        <section>
+          <div className="mb-4 flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+            <div>
+              <h3 className="text-sm font-bold uppercase tracking-wide text-gray-700">
+                Images and Cuisine
+              </h3>
+
+              <p className="mt-1 text-sm text-gray-500">
+                Upload Restaurant images and assign Cover, Logo and Gallery
+                roles. Image paths remain internal and are not displayed.
+              </p>
+            </div>
+
+            <span className="inline-flex w-fit rounded-full bg-gray-100 px-3 py-1.5 text-xs font-semibold text-gray-600">
+              {restaurantImages.length} image
+              {restaurantImages.length === 1 ? "" : "s"}
+            </span>
+          </div>
+
+          {imageMessage ? (
+            <div className="mb-4 rounded-xl bg-green-50 px-4 py-3 text-sm text-green-700">
+              {imageMessage}
+            </div>
+          ) : null}
+
+          {imageError ? (
+            <div className="mb-4 rounded-xl bg-red-50 px-4 py-3 text-sm text-red-700">
+              {imageError}
+            </div>
+          ) : null}
+
+          <div
+            onDragOver={handleImageDragOver}
+            onDragLeave={handleImageDragLeave}
+            onDrop={(event) => {
+              void handleImageDrop(event);
+            }}
+            className={`flex min-h-[190px] flex-col items-center justify-center rounded-2xl border-2 border-dashed px-6 py-8 text-center transition ${
+              isDraggingImages
+                ? "border-brand-500 bg-brand-50"
+                : "border-gray-300 bg-gray-50 hover:border-brand-400"
+            }`}
+          >
+            <input
+              ref={fileInputRef}
+              type="file"
+              accept="image/jpeg,image/png,image/webp,image/gif,image/avif"
+              multiple
+              disabled={uploadingImages}
+              onChange={(event) => {
+                void handleImageInputChange(event);
+              }}
+              className="sr-only"
+            />
+
+            <div className="flex h-12 w-12 items-center justify-center rounded-xl bg-gray-900 text-white">
+              <UploadCloud className="h-6 w-6" />
+            </div>
+
+            <p className="mt-4 font-semibold text-gray-900">
+              Drag and drop Restaurant images here
+            </p>
+
+            <p className="mt-1 text-sm text-gray-500">
+              JPG, PNG, WEBP, GIF or AVIF. Maximum{" "}
+              {maximumImageUploadSizeMb} MB per image.
+            </p>
+
+            <button
+              type="button"
+              onClick={() => fileInputRef.current?.click()}
+              disabled={uploadingImages}
+              className="mt-4 inline-flex items-center justify-center rounded-full bg-gray-900 px-5 py-2.5 text-sm font-medium text-white transition hover:bg-gray-800 disabled:cursor-not-allowed disabled:opacity-60"
+            >
+              {uploadingImages
+                ? "Uploading Images..."
+                : "Choose Images"}
+            </button>
+          </div>
+
+          {restaurantImages.length > 0 ? (
+            <div className="mt-5 grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
+              {restaurantImages.map((image, index) => {
+                const isCoverImage =
+                  form.coverImage === image;
+                const isLogoImage = form.logo === image;
+                const isGalleryImage =
+                  galleryImages.includes(image);
+
+                return (
+                  <article
+                    key={image}
+                    className="overflow-hidden rounded-2xl border border-gray-200 bg-white shadow-sm"
+                  >
+                    <div className="relative aspect-[4/3] overflow-hidden bg-gray-100">
                       <img
                         src={image}
-                        alt="Restaurant gallery image"
+                        alt={`Restaurant image ${index + 1}`}
                         className="h-full w-full object-cover"
                       />
 
+                      <div className="absolute left-3 top-3 flex flex-wrap gap-2">
+                        {isCoverImage ? (
+                          <span className="rounded-full bg-gray-900 px-2.5 py-1 text-[11px] font-semibold text-white">
+                            Cover
+                          </span>
+                        ) : null}
+
+                        {isLogoImage ? (
+                          <span className="rounded-full bg-blue-600 px-2.5 py-1 text-[11px] font-semibold text-white">
+                            Logo
+                          </span>
+                        ) : null}
+
+                        {isGalleryImage ? (
+                          <span className="rounded-full bg-violet-600 px-2.5 py-1 text-[11px] font-semibold text-white">
+                            Gallery
+                          </span>
+                        ) : null}
+                      </div>
+                    </div>
+
+                    <div className="space-y-2 p-3">
+                      <div className="grid grid-cols-2 gap-2">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            makeCoverImage(image)
+                          }
+                          className={`rounded-lg border px-2 py-2 text-[11px] font-medium transition ${
+                            isCoverImage
+                              ? "border-gray-900 bg-gray-900 text-white"
+                              : "border-gray-300 text-gray-700 hover:bg-gray-50"
+                          }`}
+                        >
+                          {isCoverImage
+                            ? "Cover Image"
+                            : "Make Cover"}
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() =>
+                            makeLogoImage(image)
+                          }
+                          className={`rounded-lg border px-2 py-2 text-[11px] font-medium transition ${
+                            isLogoImage
+                              ? "border-blue-600 bg-blue-600 text-white"
+                              : "border-gray-300 text-gray-700 hover:bg-gray-50"
+                          }`}
+                        >
+                          {isLogoImage
+                            ? "Logo Image"
+                            : "Make Logo"}
+                        </button>
+                      </div>
+
                       <button
                         type="button"
-                        onClick={() => removeGalleryImage(image)}
-                        className="absolute right-2 top-2 flex h-8 w-8 items-center justify-center rounded-full bg-white text-red-600 opacity-0 shadow transition group-hover:opacity-100"
-                        aria-label="Remove image"
+                        onClick={() =>
+                          toggleGalleryImage(image)
+                        }
+                        className={`w-full rounded-lg border px-3 py-2 text-xs font-medium transition ${
+                          isGalleryImage
+                            ? "border-violet-600 bg-violet-50 text-violet-700"
+                            : "border-gray-300 text-gray-700 hover:bg-gray-50"
+                        }`}
                       >
-                        <Trash2 size={16} />
+                        {isGalleryImage
+                          ? "Remove from Gallery"
+                          : "Add to Gallery"}
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() =>
+                          removeRestaurantImage(image)
+                        }
+                        className="inline-flex w-full items-center justify-center gap-2 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs font-medium text-red-700 transition hover:bg-red-100"
+                      >
+                        <Trash2 size={15} />
+                        Remove Image
                       </button>
                     </div>
-                  ))}
-                </div>
-              )}
+                  </article>
+                );
+              })}
             </div>
+          ) : (
+            <div className="mt-4 rounded-xl bg-gray-50 px-4 py-4 text-center text-sm text-gray-500">
+              No Restaurant images have been uploaded.
+            </div>
+          )}
 
+          <div className="mt-7 grid gap-5 md:grid-cols-3">
             <div>
               <label className="mb-1 block text-sm font-medium text-gray-700">
                 Cuisine Types
@@ -765,7 +1385,10 @@ export default function RestaurantForm({
                 type="text"
                 value={form.cuisineTypes}
                 onChange={(event) =>
-                  updateField("cuisineTypes", event.target.value)
+                  updateField(
+                    "cuisineTypes",
+                    event.target.value
+                  )
                 }
                 className="h-11 w-full rounded-xl border border-gray-300 px-4 text-sm outline-none focus:border-black"
                 placeholder="Indian, Italian, Chinese"
@@ -773,38 +1396,48 @@ export default function RestaurantForm({
             </div>
 
             <div>
-  <label className="mb-1 block text-sm font-medium text-gray-700">
-    Price for Two
-  </label>
+              <label className="mb-1 block text-sm font-medium text-gray-700">
+                Price for Two
+              </label>
 
-  <input
-    type="number"
-    value={form.priceForTwo}
-    onChange={(event) =>
-      updateField("priceForTwo", event.target.value)
-    }
-    className="h-11 w-full rounded-xl border border-gray-300 px-4 text-sm outline-none focus:border-black"
-    placeholder="100"
-  />
-</div>
+              <input
+                type="number"
+                min="0"
+                step="0.01"
+                value={form.priceForTwo}
+                onChange={(event) =>
+                  updateField(
+                    "priceForTwo",
+                    event.target.value
+                  )
+                }
+                className="h-11 w-full rounded-xl border border-gray-300 px-4 text-sm outline-none focus:border-black"
+                placeholder="100"
+              />
+            </div>
 
-  <div>
-    <label className="mb-1 block text-sm font-medium text-gray-700">
-      Currency
-    </label>
+            <div>
+              <label className="mb-1 block text-sm font-medium text-gray-700">
+                Currency
+              </label>
 
-    <select
-      value={form.currency}
-      onChange={(event) => updateField("currency", event.target.value)}
-      className="h-11 w-full rounded-xl border border-gray-300 px-4 text-sm outline-none focus:border-black"
-    >
-      <option value="AED">AED</option>
-      <option value="INR">INR</option>
-      <option value="USD">USD</option>
-      <option value="EUR">EUR</option>
-      <option value="GBP">GBP</option>
-    </select>
-  </div>
+              <select
+                value={form.currency}
+                onChange={(event) =>
+                  updateField(
+                    "currency",
+                    event.target.value
+                  )
+                }
+                className="h-11 w-full rounded-xl border border-gray-300 px-4 text-sm outline-none focus:border-black"
+              >
+                <option value="AED">AED</option>
+                <option value="INR">INR</option>
+                <option value="USD">USD</option>
+                <option value="EUR">EUR</option>
+                <option value="GBP">GBP</option>
+              </select>
+            </div>
           </div>
         </section>
 
@@ -821,20 +1454,43 @@ export default function RestaurantForm({
               </p>
             </div>
 
-            <button
-              type="button"
-              onClick={handleUseCurrentLocation}
-              disabled={locating}
-              className="inline-flex items-center justify-center gap-2 rounded-full bg-black px-5 py-2.5 text-sm font-semibold text-white transition hover:bg-gray-800 disabled:opacity-60"
-            >
-              {locating ? (
-                <Loader2 className="h-4 w-4 animate-spin" />
-              ) : (
-                <MapPin className="h-4 w-4" />
-              )}
+            <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+              {vendorAddress ? (
+                <label
+                  className={`inline-flex items-center justify-center gap-2 rounded-full border border-gray-300 px-4 py-2.5 text-sm font-semibold transition ${
+                    hasVendorAddress(vendorAddress)
+                      ? "cursor-pointer bg-white text-gray-700 hover:bg-gray-50"
+                      : "cursor-not-allowed bg-gray-100 text-gray-400"
+                  }`}
+                >
+                  <input
+                    type="checkbox"
+                    checked={usingVendorAddress}
+                    disabled={!hasVendorAddress(vendorAddress)}
+                    onChange={(event) =>
+                      handleUseVendorAddress(event.target.checked)
+                    }
+                    className="h-4 w-4 rounded border-gray-300 text-black focus:ring-black"
+                  />
+                  Use Vendor Address
+                </label>
+              ) : null}
 
-              {locating ? "Finding Location..." : "Use My Current Location"}
-            </button>
+              <button
+                type="button"
+                onClick={handleUseCurrentLocation}
+                disabled={locating}
+                className="inline-flex items-center justify-center gap-2 rounded-full bg-black px-5 py-2.5 text-sm font-semibold text-white transition hover:bg-gray-800 disabled:opacity-60"
+              >
+                {locating ? (
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                ) : (
+                  <MapPin className="h-4 w-4" />
+                )}
+
+                {locating ? "Finding Location..." : "Use My Current Location"}
+              </button>
+            </div>
           </div>
 
           {locationMessage && (
@@ -852,8 +1508,9 @@ export default function RestaurantForm({
               <input
                 type="text"
                 value={form.address}
+                disabled={usingVendorAddress}
                 onChange={(event) => updateField("address", event.target.value)}
-                className="h-11 w-full rounded-xl border border-gray-300 px-4 text-sm outline-none focus:border-black"
+                className="h-11 w-full rounded-xl border border-gray-300 px-4 text-sm outline-none focus:border-black disabled:cursor-not-allowed disabled:bg-gray-100 disabled:text-gray-500"
                 placeholder="Enter the full address"
               />
             </div>
@@ -866,10 +1523,11 @@ export default function RestaurantForm({
               <input
                 type="text"
                 value={form.addressLine1}
+                disabled={usingVendorAddress}
                 onChange={(event) =>
                   updateField("addressLine1", event.target.value)
                 }
-                className="h-11 w-full rounded-xl border border-gray-300 px-4 text-sm outline-none focus:border-black"
+                className="h-11 w-full rounded-xl border border-gray-300 px-4 text-sm outline-none focus:border-black disabled:cursor-not-allowed disabled:bg-gray-100 disabled:text-gray-500"
                 placeholder="Street address, building name, or shop number"
               />
             </div>
@@ -882,10 +1540,11 @@ export default function RestaurantForm({
               <input
                 type="text"
                 value={form.addressLine2}
+                disabled={usingVendorAddress}
                 onChange={(event) =>
                   updateField("addressLine2", event.target.value)
                 }
-                className="h-11 w-full rounded-xl border border-gray-300 px-4 text-sm outline-none focus:border-black"
+                className="h-11 w-full rounded-xl border border-gray-300 px-4 text-sm outline-none focus:border-black disabled:cursor-not-allowed disabled:bg-gray-100 disabled:text-gray-500"
                 placeholder="Landmark, floor, or additional address details"
               />
             </div>
@@ -898,8 +1557,9 @@ export default function RestaurantForm({
               <input
                 type="text"
                 value={form.country}
+                disabled={usingVendorAddress}
                 onChange={(event) => updateField("country", event.target.value)}
-                className="h-11 w-full rounded-xl border border-gray-300 px-4 text-sm outline-none focus:border-black"
+                className="h-11 w-full rounded-xl border border-gray-300 px-4 text-sm outline-none focus:border-black disabled:cursor-not-allowed disabled:bg-gray-100 disabled:text-gray-500"
                 placeholder="Country"
               />
             </div>
@@ -912,8 +1572,9 @@ export default function RestaurantForm({
               <input
                 type="text"
                 value={form.state}
+                disabled={usingVendorAddress}
                 onChange={(event) => updateField("state", event.target.value)}
-                className="h-11 w-full rounded-xl border border-gray-300 px-4 text-sm outline-none focus:border-black"
+                className="h-11 w-full rounded-xl border border-gray-300 px-4 text-sm outline-none focus:border-black disabled:cursor-not-allowed disabled:bg-gray-100 disabled:text-gray-500"
                 placeholder="State"
               />
             </div>
@@ -926,8 +1587,9 @@ export default function RestaurantForm({
               <input
                 type="text"
                 value={form.city}
+                disabled={usingVendorAddress}
                 onChange={(event) => updateField("city", event.target.value)}
-                className="h-11 w-full rounded-xl border border-gray-300 px-4 text-sm outline-none focus:border-black"
+                className="h-11 w-full rounded-xl border border-gray-300 px-4 text-sm outline-none focus:border-black disabled:cursor-not-allowed disabled:bg-gray-100 disabled:text-gray-500"
                 placeholder="City"
               />
             </div>
@@ -954,8 +1616,9 @@ export default function RestaurantForm({
               <input
                 type="text"
                 value={form.zipCode}
+                disabled={usingVendorAddress}
                 onChange={(event) => updateField("zipCode", event.target.value)}
-                className="h-11 w-full rounded-xl border border-gray-300 px-4 text-sm outline-none focus:border-black"
+                className="h-11 w-full rounded-xl border border-gray-300 px-4 text-sm outline-none focus:border-black disabled:cursor-not-allowed disabled:bg-gray-100 disabled:text-gray-500"
                 placeholder="ZIP or postal code"
               />
             </div>
@@ -1252,7 +1915,7 @@ export default function RestaurantForm({
               <button
                 type="button"
                 onClick={handleDelete}
-                disabled={deleting || saving}
+                disabled={deleting || saving || uploadingImages}
                 className="rounded-full border border-red-200 px-5 py-2.5 text-sm font-semibold text-red-600 transition hover:bg-red-50 disabled:opacity-60"
               >
                 {deleting ? "Deleting..." : "Delete Restaurant"}

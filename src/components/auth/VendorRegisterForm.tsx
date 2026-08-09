@@ -76,25 +76,13 @@ async function uploadLicenseDocument(file: File) {
 export default function VendorRegisterForm() {
   const router = useRouter();
 
-  const [name, setName] = useState("");
-  const [brandName, setBrandName] = useState("");
-  const [companyName, setCompanyName] = useState("");
-  const [branchName, setBranchName] = useState("");
-  const [website, setWebsite] = useState("");
+  const [firstName, setFirstName] = useState("");
+  const [lastName, setLastName] = useState("");
 
+  const [email, setEmail] = useState("");
   const [mobileCountryCode, setMobileCountryCode] = useState("+971");
   const [phone, setPhone] = useState("");
 
-  const [residentialCountryCode, setResidentialCountryCode] = useState("+971");
-  const [residentialPhone, setResidentialPhone] = useState("");
-
-  const [email, setEmail] = useState("");
-  const [country, setCountry] = useState("");
-  const [stateValue, setStateValue] = useState("");
-  const [city, setCity] = useState("");
-  const [addressLine1, setAddressLine1] = useState("");
-  const [addressLine2, setAddressLine2] = useState("");
-  const [zipCode, setZipCode] = useState("");
   const [licenseFile, setLicenseFile] = useState("");
   const [licenseDocumentFile, setLicenseDocumentFile] = useState<File | null>(
     null
@@ -114,6 +102,32 @@ export default function VendorRegisterForm() {
       setErrorMessage("");
       setSuccessMessage("");
 
+      const cleanFirstName = firstName.trim();
+      const cleanLastName = lastName.trim();
+      const fullName = `${cleanFirstName} ${cleanLastName}`.trim();
+      const cleanEmail = email.trim().toLowerCase();
+      const cleanPhone = phone.trim();
+
+      if (!cleanFirstName) {
+        setErrorMessage("Please enter your first name.");
+        return;
+      }
+
+      if (!cleanLastName) {
+        setErrorMessage("Please enter your last name.");
+        return;
+      }
+
+      if (!cleanEmail) {
+        setErrorMessage("Please enter your email address.");
+        return;
+      }
+
+      if (!cleanPhone) {
+        setErrorMessage("Please enter your mobile number.");
+        return;
+      }
+
       if (!licenseDocumentFile) {
         setErrorMessage("Please upload your business license document.");
         return;
@@ -126,6 +140,11 @@ export default function VendorRegisterForm() {
 
       if (licenseDocumentFile.size > MAX_LICENSE_FILE_SIZE) {
         setErrorMessage("License document must be 5 MB or smaller.");
+        return;
+      }
+
+      if (!licenseExpiry) {
+        setErrorMessage("Please select the license expiry date.");
         return;
       }
 
@@ -150,26 +169,37 @@ export default function VendorRegisterForm() {
         },
         body: JSON.stringify({
           role: "VENDOR",
-          name,
-          brandName,
-          businessName: companyName,
-          companyName,
-          branchName,
-          website,
+
+          firstName: cleanFirstName,
+          lastName: cleanLastName,
+          name: fullName,
+
+          email: cleanEmail,
           mobileCountryCode,
-          phone,
-          residentialCountryCode,
-          residentialPhone,
-          email,
-          country,
-          state: stateValue,
-          city,
-          addressLine1,
-          addressLine2,
-          zipCode,
+          phone: cleanPhone,
+
           licenseFile: uploadedLicenseFile,
           licenseExpiry,
           termsAccepted,
+
+          /*
+           * These values are intentionally kept for compatibility with the
+           * existing vendor registration API. The vendor will complete the
+           * detailed business profile later from /vendor/profile.
+           */
+          brandName: "",
+          businessName: fullName,
+          companyName: "",
+          branchName: "",
+          website: "",
+          residentialCountryCode: "",
+          residentialPhone: "",
+          country: "",
+          state: "",
+          city: "",
+          addressLine1: "",
+          addressLine2: "",
+          zipCode: "",
         }),
       });
 
@@ -209,16 +239,14 @@ export default function VendorRegisterForm() {
     "h-11 w-full rounded-md border border-gray-300 bg-white px-4 text-sm text-black outline-none transition-colors duration-200 focus:border-black";
 
   return (
-    <div className="mx-auto w-full max-w-[760px]">
+    <div className="mx-auto w-full max-w-[360px]">
       <div className="mb-8 text-center">
         <p className="text-sm font-semibold uppercase tracking-wide text-black">
-          Become an OREYA partner
+          Welcome To OREYA Marketplace
         </p>
 
         <p className="mx-auto mt-6 max-w-[560px] text-sm leading-6 text-black">
-          Create your vendor profile and submit your business details for
-          approval. Our team will review your application and contact you
-          shortly.
+          Hi! We would love to have you sell with us. To register, please fill the form below. We will get in touch with you soon.
         </p>
       </div>
 
@@ -235,13 +263,24 @@ export default function VendorRegisterForm() {
       ) : null}
 
       <form onSubmit={handleSubmit} className="space-y-3">
-        <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+        <div className="grid grid-cols-1 gap-5 md:grid-cols-1">
           <input
             type="text"
-            value={name}
-            onChange={(event) => setName(event.target.value)}
-            placeholder="Full name*"
+            value={firstName}
+            onChange={(event) => setFirstName(event.target.value)}
+            placeholder="First name*"
             className={inputClass}
+            autoComplete="given-name"
+            required
+          />
+
+          <input
+            type="text"
+            value={lastName}
+            onChange={(event) => setLastName(event.target.value)}
+            placeholder="Last name*"
+            className={inputClass}
+            autoComplete="family-name"
             required
           />
 
@@ -251,42 +290,8 @@ export default function VendorRegisterForm() {
             onChange={(event) => setEmail(event.target.value)}
             placeholder="Email address*"
             className={inputClass}
+            autoComplete="email"
             required
-          />
-
-          <input
-            type="text"
-            value={brandName}
-            onChange={(event) => setBrandName(event.target.value)}
-            placeholder="Brand name*"
-            className={inputClass}
-            required
-          />
-
-          <input
-            type="text"
-            value={companyName}
-            onChange={(event) => setCompanyName(event.target.value)}
-            placeholder="Company name*"
-            className={inputClass}
-            required
-          />
-
-          <input
-            type="text"
-            value={branchName}
-            onChange={(event) => setBranchName(event.target.value)}
-            placeholder="Branch name*"
-            className={inputClass}
-            required
-          />
-
-          <input
-            type="text"
-            value={website}
-            onChange={(event) => setWebsite(event.target.value)}
-            placeholder="Website"
-            className={inputClass}
           />
 
           <div className="grid grid-cols-[110px_1fr] gap-3">
@@ -294,6 +299,7 @@ export default function VendorRegisterForm() {
               value={mobileCountryCode}
               onChange={(event) => setMobileCountryCode(event.target.value)}
               className={selectClass}
+              aria-label="Mobile country code"
             >
               <option value="+971">+971</option>
               <option value="+91">+91</option>
@@ -308,127 +314,47 @@ export default function VendorRegisterForm() {
               onChange={(event) => setPhone(event.target.value)}
               placeholder="Mobile number*"
               className={inputClass}
+              autoComplete="tel"
               required
             />
           </div>
 
-          <div className="grid grid-cols-[110px_1fr] gap-3">
-            <select
-              value={residentialCountryCode}
-              onChange={(event) =>
-                setResidentialCountryCode(event.target.value)
-              }
-              className={selectClass}
-            >
-              <option value="+971">+971</option>
-              <option value="+91">+91</option>
-              <option value="+93">+93</option>
-              <option value="+1">+1</option>
-              <option value="+44">+44</option>
-            </select>
-
+          <div>
             <input
-              type="tel"
-              value={residentialPhone}
-              onChange={(event) => setResidentialPhone(event.target.value)}
-              placeholder="Residential phone"
-              className={inputClass}
+              id="vendorLicenseFile"
+              type="file"
+              accept="application/pdf,.pdf"
+              onChange={(event) => {
+                const selectedFile = event.target.files?.[0] || null;
+
+                setLicenseDocumentFile(selectedFile);
+                setLicenseFile(selectedFile?.name || "");
+              }}
+              className="sr-only"
+              required
             />
+
+            <label
+              htmlFor="vendorLicenseFile"
+              className="flex h-11 w-full overflow-hidden rounded-md border border-gray-300 bg-white text-sm text-black outline-none transition-colors duration-200 hover:border-black focus:border-black"
+            >
+              <span className="group flex h-full cursor-pointer items-center gap-2 bg-[linear-gradient(135deg,#000000_0%,#1f1f1f_45%,#4b4b4b_75%,#ffffff_160%)] px-4 text-sm font-semibold text-white shadow-sm transition-all duration-300 ease-in-out hover:-translate-y-[1px] hover:shadow-md active:translate-y-0">
+                <FontAwesomeIcon
+                  icon={faCloudArrowUp}
+                  className="h-4 w-4 transition-transform duration-300 ease-in-out group-hover:-translate-y-0.5"
+                />
+                Choose file
+              </span>
+
+              <span className="flex min-w-0 flex-1 items-center truncate px-4 text-gray-500">
+                {licenseFile || "Upload business license PDF*"}
+              </span>
+            </label>
+
+            <p className="mt-2 px-1 text-xs leading-5 text-gray-500">
+              Only PDF files are accepted. Maximum file size is 5 MB.
+            </p>
           </div>
-
-          <select
-            value={country}
-            onChange={(event) => setCountry(event.target.value)}
-            className={selectClass}
-            required
-          >
-            <option value="">Country*</option>
-            <option value="United Arab Emirates">United Arab Emirates</option>
-            <option value="India">India</option>
-            <option value="Afghanistan">Afghanistan</option>
-            <option value="United States">United States</option>
-            <option value="United Kingdom">United Kingdom</option>
-          </select>
-
-          <input
-            type="text"
-            value={stateValue}
-            onChange={(event) => setStateValue(event.target.value)}
-            placeholder="State or province*"
-            className={inputClass}
-            required
-          />
-
-          <input
-            type="text"
-            value={city}
-            onChange={(event) => setCity(event.target.value)}
-            placeholder="City*"
-            className={inputClass}
-            required
-          />
-
-          <input
-            type="text"
-            value={zipCode}
-            onChange={(event) => setZipCode(event.target.value)}
-            placeholder="ZIP code or PIN code"
-            className={inputClass}
-          />
-
-          <input
-            type="text"
-            value={addressLine1}
-            onChange={(event) => setAddressLine1(event.target.value)}
-            placeholder="Address line 1*"
-            className={inputClass}
-            required
-          />
-
-          <input
-            type="text"
-            value={addressLine2}
-            onChange={(event) => setAddressLine2(event.target.value)}
-            placeholder="Address line 2*"
-            className={inputClass}
-            required
-          />
-<div>
-  <input
-    id="vendorLicenseFile"
-    type="file"
-    accept="application/pdf,.pdf"
-    onChange={(event) => {
-      const selectedFile = event.target.files?.[0] || null;
-
-      setLicenseDocumentFile(selectedFile);
-      setLicenseFile(selectedFile?.name || "");
-    }}
-    className="sr-only"
-    required
-  />
-
-  <label
-    htmlFor="vendorLicenseFile"
-    className="flex h-11 w-full overflow-hidden rounded-md border border-gray-300 bg-white text-sm text-black outline-none transition-colors duration-200 hover:border-black focus:border-black"
-  >
-    <span className="group flex h-full cursor-pointer items-center gap-2 bg-[linear-gradient(135deg,#000000_0%,#1f1f1f_45%,#4b4b4b_75%,#ffffff_160%)] px-4 text-sm font-semibold text-white shadow-sm transition-all duration-300 ease-in-out hover:-translate-y-[1px] hover:shadow-md active:translate-y-0">
-      <FontAwesomeIcon
-        icon={faCloudArrowUp}
-        className="h-4 w-4 transition-transform duration-300 ease-in-out group-hover:-translate-y-0.5"
-      />
-      Choose file
-    </span>
-
-    <span className="flex min-w-0 flex-1 items-center truncate px-4 text-gray-500">
-      {licenseFile || "Upload business license PDF*"}
-    </span>
-  </label>
-
-  <p className="mt-2 px-1 text-xs leading-5 text-gray-500">
-    Only PDF files are accepted. Maximum file size is 5 MB.
-  </p>
-</div>
 
           <CustomDatePicker
             id="licenseExpiry"
@@ -440,19 +366,7 @@ export default function VendorRegisterForm() {
           />
         </div>
 
-        <p className="px-2 pt-3 text-center text-xs leading-5 text-black">
-          By submitting this application, you agree to OREYA&apos;s{" "}
-          <Link href="/privacy-policy" className="underline">
-            Privacy Policy
-          </Link>{" "}
-          and{" "}
-          <Link href="/terms-of-service" className="underline">
-            Terms of Use
-          </Link>
-          .
-        </p>
-
-        <label className="flex items-center justify-center gap-3 px-2 pt-2 text-center text-xs leading-5 text-black">
+        <label className="flex gap-3 px-2 pt-2 text-xs leading-5 text-black">
           <input
             id="termsAccepted"
             type="checkbox"
@@ -462,7 +376,13 @@ export default function VendorRegisterForm() {
             required
           />
 
-          <span>I confirm that the submitted business details are correct.</span>
+          <span className="text-xs leading-5 text-black">
+            I agree to the {" "}
+            <Link href="/terms-of-service" className="underline">
+              Terms and Conditions
+            </Link>
+            .
+          </span>
         </label>
 
         <button
@@ -476,7 +396,7 @@ export default function VendorRegisterForm() {
 
       <div className="mt-6 text-center text-sm text-black">
         Already a partner?{" "}
-        <Link href="/login" className="font-medium underline">
+        <Link href="/vendor/login" className="font-medium underline">
           Sign in.
         </Link>
       </div>
